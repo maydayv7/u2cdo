@@ -2,6 +2,48 @@
 
 A CLI tool for backing up, patching and restoring 8BitDo Ultimate 2C Wireless firmware on Windows and Linux.
 
+## Run
+
+On Linux with Python 3.12+, run `python3 -m u2cdo devices` from this folder.
+With Nix, use `nix run . -- devices` or `nix develop`.
+BlueZ and `busctl` provide Bluetooth status.
+
+On Windows x64, extract the portable ZIP and run `.\u2cdo.cmd devices` in PowerShell.
+To build the ZIP locally, run `python tools/build_windows.py` on either OS.
+To run from source on Windows, use `py -m pip install .` and `py -m u2cdo devices`.
+
+## Commands
+
+| Command                              | Purpose                                                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------- |
+| `devices`                            | List candidate interfaces                                                       |
+| `inspect`                            | Identify the application and known patches over USB                             |
+| `backup create`                      | Compare two full USB reads and verify the saved backup                          |
+| `backup verify FILE`                 | Check a backup against the adjacent `SHA256SUMS` or an explicit `--sha256 HASH` |
+| `backup verify FILE --require-stock` | Also require the original 1.09 firmware                                         |
+| `backup verify FILE --against OTHER` | Verify both files and compare bootloader and pairing-tolerant address markers   |
+| `inspect --file FILE`                | Identify a full backup offline without checking the file checksum               |
+| `monitor --scenario baseline`        | Record Bluetooth status, device presence and input activity until Ctrl+C        |
+
+For USB reads, connect one running controller directly by data cable and unplug its receiver.
+The CLI stores backups and logs under `%LOCALAPPDATA%\u2cdo` or `$XDG_DATA_HOME/u2cdo`.
+
+## Investigation
+
+```powershell
+.\u2cdo.cmd monitor --scenario baseline
+```
+
+Press F8 when a drop occurs, or Enter in the terminal on Linux.
+Repeat with vibration disabled in the game and `--scenario no-rumble`.
+Use `--duration 600` for a ten-minute run.
+
+## Development
+
+Run `nix flake check` to check formatting, lint, run BasedPyright and run the hardware-free tests.
+
+Use `nix develop` for the individual tools. To run just the tests, use `python -m unittest discover -s tests`.
+
 ## Credits
 
 - [U2C Firmware Toolkit](https://github.com/arithon-f/8bitdo-ultimate-2c-toolkit) by Carlos Browne F. and contributors for firmware patches, Linux support and recovery tools

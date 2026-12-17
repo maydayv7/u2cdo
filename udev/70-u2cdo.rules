@@ -1,0 +1,2 @@
+# Only the vendor interface on the wired connection
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2dc8", ATTRS{idProduct}=="310a", ENV{ID_USB_INTERFACE_NUM}=="02", TAG+="uaccess"

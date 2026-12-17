@@ -1,0 +1,12 @@
+__pycache__/
+.venv/
+.ruff_cache/
+.pytest_cache/
+
+build/
+dist/
+*.egg-info/
+*.bin
+*.dat
+*.jsonl
+SHA256SUMS
