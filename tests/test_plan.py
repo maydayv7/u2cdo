@@ -234,13 +234,20 @@ class PlanTests(unittest.TestCase):
             (["restore", "--check", str(original), "--simulate", "after:write:10"], "interrupted"),
         ):
             stream = io.StringIO()
-            with patch("u2cdo.cli.usb.controller") as usb, redirect_stdout(stream):
+            with (
+                patch("u2cdo.cli.usb.controller") as usb,
+                patch("u2cdo.usb.interface") as interface,
+                redirect_stdout(stream),
+            ):
                 self.assertEqual(main([*cmd, "--current", str(current)]), 0)
                 usb.assert_not_called()
+                interface.assert_not_called()
             result = cast(dict[str, dict[str, object]], json.loads(stream.getvalue()))["simulation"]
             self.assertEqual(result["outcome"], expected)
             self.assertTrue(result["protected_memory_unchanged"])
             if expected == "interrupted":
+                self.assertEqual(result["bootloader_requests"], 11)
+                self.assertEqual(result["recovery_requests"], 3320)
                 self.assertEqual(result["write_blocks"], 10)
                 self.assertFalse(result["restart_sent"])
                 self.assertEqual(result["recovery"], "stock-verified")

@@ -6,11 +6,8 @@ from typing import Literal, final
 
 from . import DeviceError, firmware
 from .backup import validate_for_plan
+from .boot_sim import BLOCK, SECTOR, SIZE, VirtualBootloader, replay
 from .firmware import BASE, CONTROLLER_ID, END, FLASH_SIZE, PADDING, PAYLOAD_SIZE, TARGETS
-
-SECTOR = 4096
-BLOCK = 46
-SIZE = END - BASE
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,9 +138,25 @@ class Simulator:
         self.check_protected(saved)
 
 
+def _check_replay(before: bytes, target: bytes, sim: Simulator) -> VirtualBootloader:
+    device = replay(before[BASE:END], target, sim.completed)
+    steps = STEPS[: sim.completed]
+    if (
+        device.app != sim.memory[BASE:END]
+        or device.restarted != sim.restarted
+        or device.erased != sum(s.phase == "erase" for s in steps)
+        or device.written != sum(s.end - s.offset for s in steps if s.phase == "write")
+        or device.verified != sum(s.end - s.offset for s in steps if s.phase == "verify")
+    ):
+        raise DeviceError("Bootloader replay disagrees with the simulated update.")
+    return device
+
+
 def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, object]:
     sim = Simulator(saved)
     checkpoint = sim.install(saved, target, cut)
+    device = _check_replay(saved, target, sim)
+    recovery_requests = 0
     outcome = "verified" if sim.restarted else "unchanged"
     recovery = "unnecessary"
     if checkpoint is not None:
@@ -152,18 +165,20 @@ def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, o
             # The restart took effect before the reply was lost
             recovery = "restart-unconfirmed"
         elif sim.completed:
-            fresh = Simulator(bytes(sim.memory))
+            interrupted = bytes(sim.memory)
+            fresh = Simulator(interrupted)
             fresh.recover(saved, stock, checkpoint)
+            recovery_requests = _check_replay(interrupted, stock, fresh).requests
             recovery = "stock-verified"
     return {
         "outcome": outcome,
         "interruption": cut if checkpoint else None,
         "completed_steps": sim.completed,
-        "erase_sectors": sum(s.phase == "erase" for s in STEPS[: sim.completed]),
+        "bootloader_requests": device.requests,
+        "recovery_requests": recovery_requests,
+        "erase_sectors": device.erased,
         "write_blocks": sum(s.phase == "write" for s in STEPS[: sim.completed]),
-        "verified_bytes": sum(
-            s.end - s.offset for s in STEPS[: sim.completed] if s.phase == "verify"
-        ),
+        "verified_bytes": device.verified,
         "restart_sent": sim.restarted,
         "protected_memory_unchanged": True,
         "recovery": recovery,

@@ -26,6 +26,14 @@ def exchange(
     *,
     timeout: float = 0.5,
 ) -> bytes | None:
+    # Only running firmware reads and bootloader reads or identification can be retried
+    running_read = len(request) == 64 and request[:4] == b"\x81\x05\x05\0"
+    prefix = b"\0" if sys.platform == "win32" else b""
+    boot_read = len(request) == 64 + len(prefix) and request.startswith(
+        (prefix + b"\x05\x05\0", prefix + b"\x05\x08\0")
+    )
+    if not (running_read or boot_read):
+        raise DeviceError("USB exchange only accepts read-only requests.")
     for _ in range(3):
         if channel.write(request) != len(request):
             raise DeviceError("Short USB request. Check the data cable.")

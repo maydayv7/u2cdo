@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from u2cdo import DeviceError
 from u2cdo import firmware as fw
+from u2cdo.boot_sim import replay
 from u2cdo.simulation import STEPS, Simulator, rehearse
 
 PAYLOAD = bytes(range(256)) * (fw.PAYLOAD_SIZE // 256)
@@ -48,6 +49,8 @@ class SimulationTests(unittest.TestCase):
         self.assertEqual(bytes(device.memory), UPDATED)
         self.assertTrue(device.restarted)
         report = rehearse(SAVED, TARGET, STOCK, "complete")
+        self.assertEqual(report["bootloader_requests"], 3320)
+        self.assertEqual(report["recovery_requests"], 0)
         self.assertEqual(report["erase_sectors"], 19)
         self.assertEqual(report["write_blocks"], 1626)
         self.assertEqual(report["verified_bytes"], 77824)
@@ -55,6 +58,8 @@ class SimulationTests(unittest.TestCase):
         same = rehearse(UPDATED, TARGET, STOCK, "complete")
         self.assertEqual(same["outcome"], "unchanged")
         self.assertEqual(same["completed_steps"], 0)
+        self.assertEqual(same["bootloader_requests"], 0)
+        self.assertEqual(same["recovery_requests"], 0)
         self.assertFalse(same["restart_sent"])
         with self.assertRaisesRegex(DeviceError, "unchanged"):
             _ = rehearse(UPDATED, TARGET, STOCK, "before:erase:1")
@@ -105,6 +110,8 @@ class SimulationTests(unittest.TestCase):
 
     def test_restart_acknowledgement_loss_never_retries(self):
         result = rehearse(SAVED, TARGET, STOCK, "after:restart:1")
+        self.assertEqual(result["bootloader_requests"], 3320)
+        self.assertEqual(result["recovery_requests"], 0)
         self.assertTrue(result["restart_sent"])
         self.assertEqual(result["recovery"], "restart-unconfirmed")
         self.assertEqual(result["outcome"], "interrupted")
@@ -119,6 +126,30 @@ class SimulationTests(unittest.TestCase):
         self.assertEqual(bytes(fresh.memory), RESTORED)
         self.assertEqual(fresh.completed, 0)
         self.assertFalse(fresh.restarted)
+
+        result = rehearse(SAVED, STOCK, STOCK, "before:restart:1")
+        self.assertEqual(result["bootloader_requests"], 3319)
+        self.assertEqual(result["recovery_requests"], 0)
+
+    def test_partial_erase_and_write_replay_from_interrupted_state(self):
+        for cut, count in (
+            ("before:erase:1", 0),
+            ("after:erase:7", 1),
+            ("after:erase:19", 1),
+            ("after:write:10", 11),
+            ("before:verify:1692", 3318),
+        ):
+            report = rehearse(SAVED, TARGET, STOCK, cut)
+            self.assertEqual(report["bootloader_requests"], count, cut)
+            self.assertEqual(report["recovery_requests"], 3320 if count else 0, cut)
+
+    def test_replay_disagreement_blocks_recovery(self):
+        device = replay(INITIAL, TARGET, 20)
+        device.app[0] ^= 1
+        with patch("u2cdo.simulation.replay", return_value=device) as run:
+            with self.assertRaisesRegex(DeviceError, "disagrees"):
+                _ = rehearse(SAVED, TARGET, STOCK, "after:write:1")
+            run.assert_called_once()
 
     def test_bad_readback_blocks_restart_including_final_padding(self):
         for position in (0, fw.PAYLOAD_SIZE - 1, fw.END - fw.BASE - 1):

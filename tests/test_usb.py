@@ -9,7 +9,7 @@ from u2cdo import DeviceError
 from u2cdo.cli import main
 from u2cdo.devices import Device, usage_page, usb_target, windows_devices
 from u2cdo.firmware import FLASH_SIZE
-from u2cdo.usb import Reader, controller
+from u2cdo.usb import Reader, controller, exchange
 
 
 @final
@@ -60,6 +60,22 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(r, expected)
             addr += n
         self.assertEqual(addr, FLASH_SIZE)
+
+    def test_usb_exchange_rejects_mutating_and_unknown_commands_before_io(self):
+        for platform, prefix in (("win32", b"\0"), ("linux", b"")):
+            with patch("sys.platform", platform):
+                for request in (
+                    prefix + b"\x05\x03" + bytes(62),
+                    prefix + b"\x05\x04" + bytes(62),
+                    prefix + b"\x05\x07" + bytes(62),
+                    prefix + b"\x05\x05" + bytes(61),
+                    b"\x81\x05\x00\x51" + bytes(60),
+                    b"\x81\x05\x05\x01" + bytes(60),
+                    bytes(64),
+                ):
+                    with self.assertRaisesRegex(DeviceError, "read-only"):
+                        _ = exchange(self.hid, request, lambda _: True)
+        self.assertFalse(self.hid.requests)
 
     def test_invalid_bounds(self):
         for a, n in [(-1, 1), (FLASH_SIZE, 1), (0, 0), (FLASH_SIZE - 2, 3)]:
