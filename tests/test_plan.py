@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from functools import cached_property
@@ -9,7 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import cast, override
 from unittest.mock import patch
 
-from u2cdo import DeviceError, plan
+from u2cdo import DeviceError, plan, recovery
 from u2cdo import firmware as fw
 from u2cdo.cli import main
 
@@ -259,3 +260,126 @@ class PlanTests(unittest.TestCase):
             {path for path in self.root.rglob("*") if path.is_file()},
             {current, original, current.with_name("SHA256SUMS"), original.with_name("SHA256SUMS")},
         )
+
+    def test_preflight_needs_full_reviewed_target_and_stock_original(self):
+        current = self.save(snapshot())
+        original = self.save(snapshot("stock"), "original")
+        with (
+            patch("u2cdo.recovery.data_dir", return_value=self.root),
+            patch("u2cdo.usb.interface") as usb,
+        ):
+            for digest in ("", fw.TARGETS["xbox"][:12], fw.TARGETS["stock"]):
+                with self.assertRaisesRegex(DeviceError, "Target hash mismatch"):
+                    _ = recovery.preflight(current, original, "xbox", digest)
+            with self.assertRaisesRegex(DeviceError, "stock 1.09"):
+                _ = recovery.preflight(current, current, "stock", fw.TARGETS["stock"])
+            for cut in ("before:erase:1", "after:restart:1", "complete"):
+                with self.assertRaisesRegex(DeviceError, "interruption"):
+                    _ = recovery.preflight(
+                        current, original, "stock", fw.TARGETS["stock"], interrupt=cut
+                    )
+            for profile in ("stock", "xbox-rumble-timing"):
+                result = recovery.preflight(current, original, profile, fw.TARGETS[profile].upper())
+                self.assertEqual(result["erase_bytes"], 77824 if profile == "stock" else 0)
+                self.assertTrue(result["target_confirmed"])
+                self.assertFalse(result["hardware_checked"])
+                self.assertEqual(
+                    cast(dict[str, object], result["simulation"])["restart_sent"],
+                    profile == "stock",
+                )
+            usb.assert_not_called()
+        self.assertFalse((self.root / "recovery").exists())
+
+    def test_separate_cli_recovery_checks_reconstructed_interruption(self):
+        current = self.save(snapshot())
+        original = self.save(snapshot("stock"), "original")
+        args = ["--current", str(current), "--original", str(original)]
+        output = io.StringIO()
+        with (
+            patch("u2cdo.recovery.data_dir", return_value=self.root),
+            patch("u2cdo.usb.interface") as usb,
+        ):
+            with redirect_stdout(output):
+                self.assertEqual(
+                    main(
+                        [
+                            "preflight",
+                            *args,
+                            "--profile",
+                            "xbox",
+                            "--confirm-target",
+                            fw.TARGETS["xbox"],
+                            "--interrupt",
+                            "after:write:10",
+                        ]
+                    ),
+                    0,
+                )
+            sim = cast(dict[str, dict[str, object]], json.loads(output.getvalue()))["simulation"]
+            record = Path(str(sim["recovery_record"]))
+            self.assertEqual(sim["bootloader_requests"], 11)
+            self.assertFalse(sim["restart_sent"])
+            self.assertNotIn(b"unit01", record.read_bytes())
+            self.assertNotIn(str(current), record.read_text())
+            self.assertLess(record.stat().st_size, 1024)
+            if os.name == "posix":
+                self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+            recovered = io.StringIO()
+            with redirect_stdout(recovered):
+                self.assertEqual(main(["recover", "--check", str(record), *args]), 0)
+            result = cast(dict[str, object], json.loads(recovered.getvalue()))
+            self.assertTrue(result["offline"])
+            self.assertEqual(result["stock_app_sha256"], fw.TARGETS["stock"])
+            self.assertEqual(result["recovery_requests"], 3320)
+            self.assertEqual(result["recovery"], "stock-verified")
+            usb.assert_not_called()
+        self.assertEqual(current.read_bytes(), snapshot())
+        self.assertEqual(original.read_bytes(), snapshot("stock"))
+
+    def test_recovery_rejects_changed_backups_and_damaged_or_inconsistent_records(self):
+        current = self.save(snapshot())
+        original = self.save(snapshot("stock"), "original")
+        with patch("u2cdo.recovery.data_dir", return_value=self.root):
+            result = recovery.preflight(
+                current, original, "stock", fw.TARGETS["stock"], interrupt="after:erase:3"
+            )
+        record = Path(str(cast(dict[str, object], result["simulation"])["recovery_record"]))
+        for source in (current, original):
+            altered = bytearray(source.read_bytes())
+            altered[-1] ^= 1
+            replacement = self.save(bytes(altered), "changed")
+            with self.assertRaisesRegex(DeviceError, "does not match"):
+                _ = recovery.check(
+                    record,
+                    replacement if source == current else current,
+                    replacement if source == original else original,
+                )
+        other = bytearray(original.read_bytes())
+        other[0x76005] ^= 1
+        with self.assertRaisesRegex(DeviceError, "controller identifiers"):
+            _ = recovery.check(record, current, self.save(bytes(other), "other"))
+        pending = bytearray(current.read_bytes())
+        pending[fw.RECORD + 0x18] = 1
+        with self.assertRaisesRegex(DeviceError, "pending"):
+            _ = recovery.check(record, self.save(bytes(pending), "pending"), original)
+        encoded = record.read_bytes()
+        for invalid in (b"", encoded[:-10], encoded + b"x", b"x" * 4097):
+            _ = record.write_bytes(invalid)
+            with self.assertRaises(DeviceError):
+                _ = recovery.check(record, current, original)
+        body = encoded.splitlines()[1].replace(b"after:erase:3", b"after:erase:4")
+        _ = record.write_bytes(sha256(body).hexdigest().encode() + b"\n" + body + b"\n")
+        with self.assertRaisesRegex(DeviceError, "does not match"):
+            _ = recovery.check(record, current, original)
+
+    def test_stock_already_restored_needs_no_rewrite_on_recovery(self):
+        current = self.save(snapshot())
+        original = self.save(snapshot("stock"), "original")
+        with patch("u2cdo.recovery.data_dir", return_value=self.root):
+            result = recovery.preflight(
+                current, original, "stock", fw.TARGETS["stock"], interrupt="before:restart:1"
+            )
+        sim = cast(dict[str, object], result["simulation"])
+        checked = recovery.check(Path(str(sim["recovery_record"])), current, original)
+        self.assertFalse(checked["restart_sent"])
+        self.assertEqual(checked["recovery_requests"], 0)

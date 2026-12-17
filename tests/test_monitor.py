@@ -3,12 +3,13 @@ import io
 import json
 import queue
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from typing import cast
 from unittest.mock import Mock, patch
 
 from u2cdo import linux, windows
-from u2cdo.monitor import Timeline
+from u2cdo.cli import main
+from u2cdo.monitor import Timeline, diagnosis, doctor
 
 
 class LinuxTests(unittest.TestCase):
@@ -34,9 +35,9 @@ class LinuxTests(unittest.TestCase):
         source.fd = 123
         packet = linux.EVENT.pack(0, 0, 3, 0, -32000) + linux.EVENT.pack(0, 0, 0, 0, 0)
         with patch("u2cdo.linux.os.read", side_effect=[packet, BlockingIOError]):
-            self.assertEqual(source.sample(), ({}, 1))
+            self.assertEqual(source.sample(), ({}, {"evdev": 1}))
         with patch("u2cdo.linux.os.read", side_effect=OSError), patch("u2cdo.linux.os.close"):
-            self.assertEqual(source.sample(), ({"input": "lost"}, 0))
+            self.assertEqual(source.sample(), ({"input": "lost"}, {}))
             self.assertIsNone(source.fd)
 
     def test_permission_denied_is_not_disconnect(self):
@@ -83,9 +84,9 @@ class WindowsTests(unittest.TestCase):
         monitor.get_state = state
         self.assertEqual(monitor.link, "unavailable")
         self.assertEqual(monitor.sample()[0]["xinput_slots"], [0])
-        self.assertEqual(monitor.sample()[1], 0)
+        self.assertEqual(monitor.sample()[1], {})
         slots[0] += 1
-        self.assertEqual(monitor.sample()[1], 1)
+        self.assertEqual(monitor.sample()[1], {"xinput": 1})
         slots.clear()
         self.assertEqual(monitor.sample()[0]["xinput_slots"], [])
         slots[1] = 5
@@ -94,8 +95,22 @@ class WindowsTests(unittest.TestCase):
         slots[2] = 9
         _ = monitor.refresh()
         slots[1] += 1
-        self.assertEqual(monitor.sample()[1], 0)
+        self.assertEqual(monitor.sample()[1], {})
         monitor.close()
+
+    def test_hid_and_xinput_activity_do_not_hide_each_other(self):
+        with (
+            patch("u2cdo.windows.hid_module"),
+            patch("u2cdo.windows.LinkWatcher", side_effect=ImportError),
+            patch("ctypes.WinDLL", create=True),
+        ):
+            source = windows.WindowsMonitor()
+        source.scan_slots = False
+        source.packets = {0: 1}
+        source.get_state = Mock(return_value=0)
+        source.raw = Mock(read=Mock(side_effect=[[1], [2], []]))
+        self.assertEqual(source.sample()[1], {"hid": 1, "xinput": 1})
+        source.close()
 
     def test_marker_counts_only_once_until_release(self):
         monitor = windows.WindowsMonitor.__new__(windows.WindowsMonitor)
@@ -104,12 +119,82 @@ class WindowsTests(unittest.TestCase):
         self.assertEqual([monitor.mark() for _ in range(4)], [True, False, False, True])
 
 
+class DoctorTests(unittest.TestCase):
+    def test_linux_check_samples_without_opening_a_log_or_usb(self):
+        source = linux.LinuxMonitor()
+        source.link = "connected"
+        output = io.StringIO()
+        with (
+            patch.object(
+                source, "refresh", return_value={"input": "present", "transport": "bluetooth"}
+            ),
+            patch.object(source, "sample", return_value=({}, {"evdev": 3})),
+            patch.object(source, "close") as close,
+            patch("u2cdo.monitor.backend", return_value=source),
+            patch("u2cdo.monitor.time.monotonic", side_effect=[0, 0, 0.02, 1]),
+            patch("u2cdo.monitor.time.sleep"),
+            patch("u2cdo.monitor.data_dir") as directory,
+            patch("u2cdo.usb.interface") as usb,
+            redirect_stderr(io.StringIO()),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(main(["doctor", "--duration", "1"]), 0)
+            close.assert_called_once()
+            directory.assert_not_called()
+            usb.assert_not_called()
+        result = cast(dict[str, object], json.loads(output.getvalue()))
+        self.assertTrue(result["ready"])
+        self.assertEqual(result["activity"], {"evdev": 3})
+
+    def test_doctor_returns_nonzero_when_input_is_missing(self):
+        with (
+            patch("u2cdo.cli.doctor", return_value={"ready": False}),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(main(["doctor"]), 1)
+
+    def test_doctor_closes_on_error_and_rejects_bad_duration(self):
+        source = linux.LinuxMonitor()
+        with (
+            patch.object(source, "refresh", side_effect=OSError),
+            patch.object(source, "close") as close,
+            patch("u2cdo.monitor.backend", return_value=source),
+            redirect_stderr(io.StringIO()),
+        ):
+            with self.assertRaises(OSError):
+                _ = doctor(1, "usb")
+            close.assert_called_once()
+            self.assertEqual(main(["doctor", "--duration", "0"]), 1)
+
+    def test_readiness_requires_input_and_matching_transport(self):
+        timeline = Timeline(None, 0)
+        timeline.update(
+            0, {"ble": "unobserved", "transport": "usb-or-receiver", "input": "present"}
+        )
+        self.assertFalse(diagnosis(timeline, "usb")["ready"])
+        timeline.update(1, {}, {"evdev": 1})
+        self.assertTrue(diagnosis(timeline, "usb")["ready"])
+        self.assertFalse(diagnosis(timeline, "bluetooth")["ready"])
+        timeline.update(2, {"input": "permission-denied"})
+        self.assertIn("access", str(diagnosis(timeline, "usb")["issues"]))
+
+    def test_windows_ambiguous_slot_or_link_loss_blocks_readiness(self):
+        timeline = Timeline(None, 0)
+        timeline.update(0, {"ble": "connected", "xinput_slots": [1]}, {"xinput": 3})
+        self.assertTrue(diagnosis(timeline, "bluetooth")["ready"])
+        timeline.update(1, {"xinput_slots": [0, 1]})
+        self.assertFalse(diagnosis(timeline, "bluetooth")["ready"])
+        timeline.update(2, {"xinput_slots": [1], "ble": "disconnected"})
+        timeline.update(3, {"ble": "connected"})
+        self.assertFalse(diagnosis(timeline, "bluetooth")["ready"])
+
+
 class TimelineTests(unittest.TestCase):
     def test_input_silence_and_missing_telemetry_do_not_imply_radio_loss(self):
         stream = io.StringIO()
         with redirect_stdout(io.StringIO()):
             timeline = Timeline(stream, 100)
-            timeline.update(100, {"ble": "connected", "input": "present"}, 1)
+            timeline.update(100, {"ble": "connected", "input": "present"}, {"evdev": 1})
             timeline.update(120, {"input": "absent"})
             timeline.report(130, "marker")
             timeline.update(132, {"ble": "unavailable"})

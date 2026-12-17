@@ -1,5 +1,6 @@
 """Build and compare application images without opening a device"""
 
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
@@ -86,7 +87,16 @@ def checked_snapshot(
     return data
 
 
-def preview(
+@dataclass(frozen=True, repr=False)
+class Prepared:
+    saved: bytes
+    stock: bytes
+    target: bytes
+    original_hash: str | None
+    details: dict[str, object]
+
+
+def prepare(
     current: Path,
     profile: str,
     *,
@@ -94,12 +104,14 @@ def preview(
     original_sha256: str | None = None,
     source_backup: Path | None = None,
     diff: bool = False,
-    simulate: str | None = None,
-) -> dict[str, object]:
+) -> Prepared:
     data = checked_snapshot(current)
     before = data[BASE:END]
+    original_hash = None
     if original is not None:
-        stock = checked_snapshot(original, original_sha256, against=data)[BASE:END]
+        verified = checked_snapshot(original, original_sha256, against=data)
+        stock = verified[BASE:END]
+        original_hash = sha256(verified).hexdigest()
     else:
         if original_sha256 is not None:
             raise DeviceError("An original checksum requires --original.")
@@ -138,8 +150,31 @@ def preview(
         result["changes"] = [
             {"address": hex(address), "length": length} for address, length in runs
         ]
+    return Prepared(data, stock, after, original_hash, result)
+
+
+def preview(
+    current: Path,
+    profile: str,
+    *,
+    original: Path | None = None,
+    original_sha256: str | None = None,
+    source_backup: Path | None = None,
+    diff: bool = False,
+    simulate: str | None = None,
+) -> dict[str, object]:
+    prepared = prepare(
+        current,
+        profile,
+        original=original,
+        original_sha256=original_sha256,
+        source_backup=source_backup,
+        diff=diff,
+    )
     if simulate is not None:
         from .simulation import rehearse
 
-        result["simulation"] = rehearse(data, after, stock, simulate)
-    return result
+        prepared.details["simulation"] = rehearse(
+            prepared.saved, prepared.target, prepared.stock, simulate
+        )
+    return prepared.details

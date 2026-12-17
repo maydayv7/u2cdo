@@ -50,7 +50,15 @@ def bluez() -> str:
         )
         message = cast(dict[str, list[BluezObjects]], json.loads(response.stdout))
         return link_status(message["data"][0])
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError, KeyError, TypeError):
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        IndexError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ):
         return "unavailable"
 
 
@@ -102,10 +110,10 @@ class LinuxMonitor:
                 return {**state, "input": "unavailable"}
         return {**state, "input": "present"}
 
-    def sample(self) -> tuple[dict[str, object], int]:
+    def sample(self) -> tuple[dict[str, object], dict[str, int]]:
         if self.fd is None:
-            return {}, 0
-        changes = 0
+            return {}, {}
+        changes: dict[str, int] = {}
         try:
             for _ in range(8):
                 data = os.read(self.fd, 256 * EVENT.size)
@@ -114,7 +122,8 @@ class LinuxMonitor:
                 for _, _, kind, code, _value in cast(Iterator[InputEvent], EVENT.iter_unpack(data)):
                     if kind == 0 and code == 3:  # SYN_DROPPED
                         return {"input": "queue-overrun"}, changes
-                    changes += kind in (1, 3)
+                    if kind in (1, 3):
+                        changes["evdev"] = changes.get("evdev", 0) + 1
         except BlockingIOError:
             pass
         except OSError:

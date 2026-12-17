@@ -102,7 +102,8 @@ class WindowsMonitor:
         try:
             found = windows_devices(self.hid)
         except OSError:
-            return {"hid": "unavailable"}
+            self.close_raw()
+            return {"hid": "unavailable", "generic": "unavailable"}
         modes = sorted({d.mode for d in found})
         raw = [
             d.path
@@ -121,9 +122,10 @@ class WindowsMonitor:
                 except OSError:
                     device.close()
                     return {"hid": modes, "generic": "unavailable"}
-        return {"hid": modes, "generic": "present" if self.raw else "absent"}
+        generic = "ambiguous" if len(raw) > 1 else "present" if self.raw else "absent"
+        return {"hid": modes, "generic": generic}
 
-    def sample(self) -> tuple[dict[str, object], int]:
+    def sample(self) -> tuple[dict[str, object], dict[str, int]]:
         active: dict[int, int] = {}
         errors = False
         # XINPUT_STATE is a 32-bit packet number followed by a 12-byte gamepad
@@ -137,20 +139,21 @@ class WindowsMonitor:
                 active[i] = state[0]
             elif result != 1167:  # ERROR_DEVICE_NOT_CONNECTED
                 errors = True
-        changes = 0
-        if len(active) == 1:
+        changes: dict[str, int] = {}
+        if len(active) == 1 and not errors:
             slot, packet = next(iter(active.items()))
-            changes = int(slot in self.packets and packet != self.packets[slot])
+            if slot in self.packets and packet != self.packets[slot]:
+                changes["xinput"] = 1
         self.packets = active
         signals: dict[str, object] = {"xinput_slots": list(active), "xinput_error": errors}
         if self.raw:
-            changes = 0
             try:
                 for _ in range(32):
                     report = bytes(self.raw.read(64))
                     if not report:
                         break
-                    changes += report != self.last_report
+                    if self.last_report is not None and report != self.last_report:
+                        changes["hid"] = changes.get("hid", 0) + 1
                     self.last_report = report
             except OSError:
                 self.close_raw()

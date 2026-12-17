@@ -1,6 +1,6 @@
 # U2CDO
 
-A CLI tool for backing up, patching and restoring 8BitDo Ultimate 2C Wireless firmware on Windows and Linux.
+A Windows and Linux CLI for 8BitDo Ultimate 2C Wireless diagnostics, backups and firmware patching.
 
 ## Run
 
@@ -26,10 +26,14 @@ To run from source on Windows, use `py -m pip install .` and `py -m u2cdo device
 | `bootloader --check CURRENT`              | Compare a controller already in USB update mode with its current backup         |
 | `plan --current FILE --profile NAME`      | Preview a Bluetooth profile from a verified backup                              |
 | `restore --check ORIGINAL --current FILE` | Compare the original stock application with the current backup                  |
+| `preflight`                               | Rehearse a reviewed target with the original and current backups                |
+| `recover --check RECORD`                  | Verify stock recovery from a saved simulation                                   |
+| `doctor`                                  | Check Bluetooth visibility and live input for eight seconds                     |
+| `report [LOG ...]`                        | Analyze one or more monitor logs, defaulting to the latest                      |
 | `monitor --scenario baseline`             | Record Bluetooth status, device presence and input activity until Ctrl+C        |
 
 For USB reads, connect one running controller directly by data cable and unplug its receiver.
-The CLI stores backups and logs under `%LOCALAPPDATA%\u2cdo` or `$XDG_DATA_HOME/u2cdo`.
+The CLI stores backups, recovery records and logs under `%LOCALAPPDATA%\u2cdo` or `$XDG_DATA_HOME/u2cdo`.
 
 ## Offline comparison
 
@@ -61,15 +65,28 @@ python -m u2cdo restore --check ORIGINAL.bin --current CURRENT.bin --simulate
 Use `before` or `after`, followed by `erase`, `write`, `verify` or `restart` and a step number starting at 1.
 The second example stops after ten simulated writes and rehearses stock recovery on a fresh copy of the interrupted state.
 
-## Investigation
+To test recovery across CLI runs, review the plan and substitute its full `target_app_sha256` for `HASH`.
+Use the printed `recovery_record` path for `RECORD`. Supply the same backups for both commands.
 
-```powershell
-.\u2cdo.cmd monitor --scenario baseline
+```sh
+python -m u2cdo preflight --current CURRENT.bin --original ORIGINAL.bin --profile xbox --confirm-target HASH --interrupt after:write:10
+python -m u2cdo recover --check RECORD --current CURRENT.bin --original ORIGINAL.bin
 ```
 
-Press F8 when a drop occurs, or Enter in the terminal on Linux.
-Repeat with vibration disabled in the game and `--scenario no-rumble`.
-Use `--duration 600` for a ten-minute run.
+## Investigation
+
+Keep the current pairing and unplug the receiver and cable. Move the sticks and press buttons during `doctor`.
+If `ready` is false, `doctor` exits with code 1. Check the reported issues before recording.
+
+```powershell
+.\u2cdo.cmd doctor
+.\u2cdo.cmd monitor --scenario baseline
+.\u2cdo.cmd report
+```
+
+Press F8 when a drop occurs, or Enter in the terminal on Linux. Keep playing through recovery, then press Ctrl+C.
+Repeat with vibration disabled in the game and `--scenario no-rumble`. This flag labels the session only.
+Run `report --last 2` to compare the latest two sessions, or `report BASELINE.jsonl NO-RUMBLE.jsonl` on either OS.
 
 ## Development
 

@@ -2,11 +2,13 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import cast
 
-from . import DeviceError, backup, bootloader, plan, usb
+from . import DeviceError, backup, bootloader, plan, recovery, usb
 from .devices import devices
 from .firmware import TARGETS, snapshot_info
-from .monitor import monitor
+from .monitor import SCENARIOS, doctor, monitor
+from .report import report
 
 
 class Options(argparse.Namespace):
@@ -18,10 +20,15 @@ class Options(argparse.Namespace):
     require_stock: bool = False
     duration: int | None = None
     scenario: str = "baseline"
+    transport: str = "bluetooth"
+    logs: list[Path] | None = None
+    last: int | None = None
     current: Path | None = None
     original: Path | None = None
     source_backup: Path | None = None
     profile: str = ""
+    confirm_target: str = ""
+    interrupt: str | None = None
     diff: bool = False
     simulate: str | None = None
 
@@ -85,13 +92,40 @@ def parser() -> argparse.ArgumentParser:
         metavar="ORIGINAL",
         help="verify the original stock backup and compare it with the current one",
     )
-    for command in (preview, restore):
+    preflight = sub.add_parser(
+        "preflight",
+        allow_abbrev=False,
+        help="rehearse a reviewed target with verified backups offline",
+    )
+    _ = preflight.add_argument("--profile", choices=TARGETS, required=True)
+    _ = preflight.add_argument(
+        "--confirm-target",
+        required=True,
+        metavar="SHA256",
+        help="reviewed target_app_sha256 from plan",
+    )
+    _ = preflight.add_argument(
+        "--interrupt", help="simulate an interruption and save a private recovery record"
+    )
+    recover = sub.add_parser(
+        "recover", allow_abbrev=False, help="verify an interrupted simulation offline"
+    )
+    _ = recover.add_argument("--check", dest="file", required=True, type=Path, metavar="RECORD")
+    for command in (preflight, recover):
+        _ = command.add_argument(
+            "--original", type=Path, required=True, help="original stock 1.09 backup"
+        )
+        _ = command.add_argument(
+            "--source-backup", type=Path, help="separate Xbox backup for patch data"
+        )
+    for command in (preview, restore, preflight, recover):
         _ = command.add_argument(
             "--current", type=Path, required=True, help="current backup with SHA256SUMS"
         )
         _ = command.add_argument(
             "--original-sha256", dest="sha256", help="original backup digest instead of SHA256SUMS"
         )
+    for command in (preview, restore):
         _ = command.add_argument("--diff", action="store_true", help="list changed address ranges")
         _ = command.add_argument(
             "--simulate",
@@ -100,6 +134,22 @@ def parser() -> argparse.ArgumentParser:
             metavar="INTERRUPTION",
             help="rehearse in memory, optionally stopping at a step such as after:write:10",
         )
+    diagnostic = sub.add_parser(
+        "doctor", help="check link visibility and test live input without saving a log"
+    )
+    _ = diagnostic.add_argument(
+        "--duration", type=int, default=8, metavar="SECONDS", help="test for 8 seconds by default"
+    )
+    _ = diagnostic.add_argument(
+        "--transport", choices=("bluetooth", "usb", "receiver"), default="bluetooth"
+    )
+    summary = sub.add_parser(
+        "report", help="analyze monitor logs offline, defaulting to the latest"
+    )
+    _ = summary.add_argument("logs", nargs="*", type=Path, metavar="LOG")
+    _ = summary.add_argument(
+        "--last", type=int, metavar="N", help="compare the latest N local sessions"
+    )
     observe = sub.add_parser(
         "monitor", help="record connection and input changes, without firmware access"
     )
@@ -108,7 +158,7 @@ def parser() -> argparse.ArgumentParser:
     )
     _ = observe.add_argument(
         "--scenario",
-        choices=("baseline", "no-rumble", "steam-on", "steam-off", "native", "usb", "receiver"),
+        choices=SCENARIOS,
         default="baseline",
         help="label only, does not change settings",
     )
@@ -145,9 +195,35 @@ def run(args: Options) -> object:
             diff=args.diff,
             simulate=args.simulate,
         )
-    if args.command == "monitor":
+    if args.command in ("preflight", "recover"):
+        if args.current is None or args.original is None:
+            raise DeviceError("Both verified backups are required.")
+        if args.command == "preflight":
+            return recovery.preflight(
+                args.current,
+                args.original,
+                args.profile,
+                args.confirm_target,
+                original_sha256=args.sha256,
+                source_backup=args.source_backup,
+                interrupt=args.interrupt,
+            )
+        if args.file is None:
+            raise DeviceError("Missing recovery record.")
+        return recovery.check(
+            args.file,
+            args.current,
+            args.original,
+            original_sha256=args.sha256,
+            source_backup=args.source_backup,
+        )
+    if args.command == "report":
+        return report(args.logs or [], args.last)
+    if args.command in ("doctor", "monitor"):
         if args.duration is not None and args.duration <= 0:
             raise DeviceError("Duration must be a positive number of seconds.")
+        if args.command == "doctor":
+            return doctor(args.duration or 8, args.transport)
         return monitor(args.duration, args.scenario)
     if args.command == "inspect" and args.file is not None:
         return {"checksum": "unchecked", **snapshot_info(backup.load(args.file))}
@@ -174,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
         result = run(args)
         if result is not None:
             print(json.dumps(result, indent=2))
+            if args.command == "doctor" and not cast(dict[str, object], result)["ready"]:
+                return 1
         return 0
     except KeyboardInterrupt:
         print("Cancelled.", file=sys.stderr)

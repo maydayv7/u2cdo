@@ -152,10 +152,24 @@ def _check_replay(before: bytes, target: bytes, sim: Simulator) -> VirtualBootlo
     return device
 
 
-def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, object]:
+def simulate(
+    saved: bytes, target: bytes, cut: str
+) -> tuple[Simulator, Checkpoint | None, VirtualBootloader]:
     sim = Simulator(saved)
     checkpoint = sim.install(saved, target, cut)
-    device = _check_replay(saved, target, sim)
+    return sim, checkpoint, _check_replay(saved, target, sim)
+
+
+def recover_stock(
+    interrupted: bytes, saved: bytes, stock: bytes, checkpoint: Checkpoint
+) -> VirtualBootloader:
+    fresh = Simulator(interrupted)
+    fresh.recover(saved, stock, checkpoint)
+    return _check_replay(interrupted, stock, fresh)
+
+
+def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, object]:
+    sim, checkpoint, device = simulate(saved, target, cut)
     recovery_requests = 0
     outcome = "verified" if sim.restarted else "unchanged"
     recovery = "unnecessary"
@@ -165,10 +179,7 @@ def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, o
             # The restart took effect before the reply was lost
             recovery = "restart-unconfirmed"
         elif sim.completed:
-            interrupted = bytes(sim.memory)
-            fresh = Simulator(interrupted)
-            fresh.recover(saved, stock, checkpoint)
-            recovery_requests = _check_replay(interrupted, stock, fresh).requests
+            recovery_requests = recover_stock(bytes(sim.memory), saved, stock, checkpoint).requests
             recovery = "stock-verified"
     return {
         "outcome": outcome,
