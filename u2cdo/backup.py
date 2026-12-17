@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import NotRequired
 
 from . import DeviceError
-from .firmware import FLASH_SIZE, SnapshotInfo, snapshot_info
+from .firmware import BASE, FLASH_SIZE, SnapshotInfo, snapshot_info
 from .usb import Reader
 
 
@@ -62,15 +62,23 @@ def verified_bytes(path: Path, expected: str | None = None) -> bytes:
     return data
 
 
+def has_unit_markers(data: bytes) -> bool:
+    return (
+        len(data) == FLASH_SIZE
+        and len(set(data[:BASE])) > 1
+        and data[0x76000:0x76006] not in (bytes(6), b"\xff" * 6)
+    )
+
+
 def unit_matches(first: bytes, second: bytes) -> bool:
+    if not has_unit_markers(first) or not has_unit_markers(second):
+        return False
     # Pairing advances the low 24 address bits and can initialize the rest of the sector
     a = first[0x76000:0x77000]
     b = second[0x76000:0x77000]
-    if any(s[:6] in (bytes(6), b"\xff" * 6) for s in (a, b)):
-        return False
     delta = (int.from_bytes(a[:3], "little") - int.from_bytes(b[:3], "little")) % (1 << 24)
     return (
-        first[:0x6000] == second[:0x6000]
+        first[:BASE] == second[:BASE]
         and a[3:6] == b[3:6]
         and min(delta, (1 << 24) - delta) <= 0x1000
         and (a[7:] == b[7:] or all(x == 255 for x in a[7:]) or all(x == 255 for x in b[7:]))

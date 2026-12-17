@@ -3,9 +3,9 @@ import json
 import sys
 from pathlib import Path
 
-from . import DeviceError, backup, usb
+from . import DeviceError, backup, plan, usb
 from .devices import devices
-from .firmware import snapshot_info
+from .firmware import TARGETS, snapshot_info
 from .monitor import monitor
 
 
@@ -18,6 +18,11 @@ class Options(argparse.Namespace):
     require_stock: bool = False
     duration: int | None = None
     scenario: str = "baseline"
+    current: Path | None = None
+    original: Path | None = None
+    source_backup: Path | None = None
+    profile: str = ""
+    diff: bool = False
 
 
 def parser() -> argparse.ArgumentParser:
@@ -51,6 +56,31 @@ def parser() -> argparse.ArgumentParser:
         metavar="BACKUP",
         help="compare unit markers with another verified backup",
     )
+    preview = sub.add_parser("plan", allow_abbrev=False, help="compare a Bluetooth profile offline")
+    _ = preview.add_argument("--profile", choices=TARGETS, required=True)
+    _ = preview.add_argument("--original", type=Path, help="stock backup instead of bank B")
+    _ = preview.add_argument(
+        "--source-backup", type=Path, help="separate Xbox backup for patch data"
+    )
+    restore = sub.add_parser(
+        "restore", allow_abbrev=False, help="check a stock restore offline without writing"
+    )
+    _ = restore.add_argument(
+        "--check",
+        dest="original",
+        type=Path,
+        required=True,
+        metavar="ORIGINAL",
+        help="verify the original stock backup and compare it with the current one",
+    )
+    for command in (preview, restore):
+        _ = command.add_argument(
+            "--current", type=Path, required=True, help="current backup with SHA256SUMS"
+        )
+        _ = command.add_argument(
+            "--original-sha256", dest="sha256", help="original backup digest instead of SHA256SUMS"
+        )
+        _ = command.add_argument("--diff", action="store_true", help="list changed address ranges")
     observe = sub.add_parser(
         "monitor", help="record connection and input changes, without firmware access"
     )
@@ -78,6 +108,17 @@ def progress(label: str, done: int, total: int) -> None:
 def run(args: Options) -> object:
     if args.command == "devices":
         return [d.public() for d in devices()]
+    if args.command in ("plan", "restore"):
+        if args.current is None or (args.command == "restore" and args.original is None):
+            raise DeviceError("Missing backup for offline comparison.")
+        return plan.preview(
+            args.current,
+            "stock" if args.command == "restore" else args.profile,
+            original=args.original,
+            original_sha256=args.sha256,
+            source_backup=args.source_backup,
+            diff=args.diff,
+        )
     if args.command == "monitor":
         if args.duration is not None and args.duration <= 0:
             raise DeviceError("Duration must be a positive number of seconds.")

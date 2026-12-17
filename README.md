@@ -14,19 +14,38 @@ To run from source on Windows, use `py -m pip install .` and `py -m u2cdo device
 
 ## Commands
 
-| Command                              | Purpose                                                                         |
-| ------------------------------------ | ------------------------------------------------------------------------------- |
-| `devices`                            | List candidate interfaces                                                       |
-| `inspect`                            | Identify the application and known patches over USB                             |
-| `backup create`                      | Compare two full USB reads and verify the saved backup                          |
-| `backup verify FILE`                 | Check a backup against the adjacent `SHA256SUMS` or an explicit `--sha256 HASH` |
-| `backup verify FILE --require-stock` | Also require the original 1.09 firmware                                         |
-| `backup verify FILE --against OTHER` | Verify both files and compare bootloader and pairing-tolerant address markers   |
-| `inspect --file FILE`                | Identify a full backup offline without checking the file checksum               |
-| `monitor --scenario baseline`        | Record Bluetooth status, device presence and input activity until Ctrl+C        |
+| Command                                   | Purpose                                                                         |
+| ----------------------------------------- | ------------------------------------------------------------------------------- |
+| `devices`                                 | List candidate interfaces                                                       |
+| `inspect`                                 | Identify the application and known patches over USB                             |
+| `backup create`                           | Compare two full USB reads and verify the saved backup                          |
+| `backup verify FILE`                      | Check a backup against the adjacent `SHA256SUMS` or an explicit `--sha256 HASH` |
+| `backup verify FILE --require-stock`      | Also require the original 1.09 firmware                                         |
+| `backup verify FILE --against OTHER`      | Verify both files and compare bootloader and pairing-tolerant address markers   |
+| `inspect --file FILE`                     | Identify a full backup offline without checking the file checksum               |
+| `plan --current FILE --profile NAME`      | Preview a Bluetooth profile from a verified backup                              |
+| `restore --check ORIGINAL --current FILE` | Compare the original stock application with the current backup                  |
+| `monitor --scenario baseline`             | Record Bluetooth status, device presence and input activity until Ctrl+C        |
 
 For USB reads, connect one running controller directly by data cable and unplug its receiver.
 The CLI stores backups and logs under `%LOCALAPPDATA%\u2cdo` or `$XDG_DATA_HOME/u2cdo`.
+
+## Offline comparison
+
+`plan` and `restore --check` only read backup files. Add `--diff` to see changed addresses and lengths.
+
+| Profile              | Bluetooth input | Rumble | Timing request                |
+| -------------------- | --------------- | ------ | ----------------------------- |
+| `stock`              | Generic HID     | Stock  | Stock                         |
+| `xbox`               | Xbox            | Off    | Stock                         |
+| `xbox-rumble`        | Xbox            | On     | Stock                         |
+| `xbox-timing`        | Xbox            | Off    | 12.5 ms, peripheral latency 0 |
+| `xbox-rumble-timing` | Xbox            | On     | 12.5 ms, peripheral latency 0 |
+
+Keep each backup with its own `SHA256SUMS`. Backups contain pairing keys and calibration data.
+By default, `plan` rebuilds from the verified stock 1.09 payload in bank B. Use `--original FILE` to supply an original backup instead.
+Xbox profiles reuse components from the current application or a separate `--source-backup FILE` from the same controller.
+The restore check always requires the original backup. If its checksum file is missing, supply an independent `--original-sha256 HASH`.
 
 ## Investigation
 

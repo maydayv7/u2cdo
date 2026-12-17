@@ -113,7 +113,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(all(len(r) == 64 and r[0] == 129 for r in self.hid.requests))
 
     def test_unsupported_commands(self):
-        for cmd in ("flash", "restore", "patch", "boot", "write"):
+        for cmd in ("flash", "patch", "boot", "write"):
             with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 _ = main([cmd])
 
