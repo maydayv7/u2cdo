@@ -1,6 +1,5 @@
 import os
 import re
-import sys
 import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -8,7 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired
 
-from . import DeviceError
+from . import DeviceError, data_dir
 from .firmware import BASE, FLASH_SIZE, SnapshotInfo, snapshot_info
 
 if TYPE_CHECKING:
@@ -23,13 +22,6 @@ class Verification(SnapshotInfo):
 class SavedBackup(Verification):
     backup: str
     passes: int
-
-
-def data_dir() -> Path:
-    if sys.platform == "win32":
-        return Path(os.environ["LOCALAPPDATA"]) / "u2cdo"
-    base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-    return base / "u2cdo"
 
 
 def checksum(path: Path) -> str:

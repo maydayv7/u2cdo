@@ -2,11 +2,12 @@ import os
 import sys
 import time
 from collections.abc import Callable, Generator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
+from pathlib import Path
 from typing import Protocol, final
 
-from . import DeviceError
-from .devices import devices, hid_module, usb_target
+from . import DeviceError, data_dir
+from .devices import boot_target, devices, hid_module, usb_target
 from .firmware import BASE, END, FLASH_SIZE, RECORD, FirmwareInfo, describe
 
 CHUNK = 46
@@ -16,6 +17,26 @@ type Progress = Callable[[int, int], None]
 class Channel(Protocol):
     def write(self, report: bytes, /) -> int: ...
     def read(self, size: int, timeout_ms: int, /) -> bytes | list[int]: ...
+
+
+def exchange(
+    channel: Channel,
+    request: bytes,
+    accept: Callable[[bytes], bool],
+    *,
+    timeout: float = 0.5,
+) -> bytes | None:
+    for _ in range(3):
+        if channel.write(request) != len(request):
+            raise DeviceError("Short USB request. Check the data cable.")
+        deadline = time.monotonic() + timeout
+        while (remaining := deadline - time.monotonic()) > 0:
+            reply = bytes(channel.read(64, max(1, int(1000 * remaining))))
+            if not reply:
+                break
+            if accept(reply):
+                return reply
+    return None
 
 
 @final
@@ -61,25 +82,22 @@ class Reader:
         report[6:8] = size.to_bytes(2, "little")
         report[14:18] = address.to_bytes(4, "little")
         request = bytes(report)
-        for _ in range(3):
-            if self.channel.write(request) != 64:
-                raise DeviceError("Short USB request. Check the data cable.")
-            deadline = time.monotonic() + 0.5
-            while (remaining := deadline - time.monotonic()) > 0:
-                reply = bytes(self.channel.read(64, max(1, int(1000 * remaining))))
-                if not reply:
-                    break
-                if (
-                    len(reply) >= 18 + size
-                    and reply[:3] == b"\x02\x05\x00"
-                    and reply[4] == 5
-                    and reply[6:8] == request[6:8]
-                    and reply[14:18] == request[14:18]
-                ):
-                    return reply[18 : 18 + size]
-        raise DeviceError(
-            f"No valid USB read reply at {address:#x}. Check the cable and close other tools."
-        )
+
+        def matches(reply: bytes) -> bool:
+            return (
+                len(reply) >= 18 + size
+                and reply[:3] == b"\x02\x05\x00"
+                and reply[4] == 5
+                and reply[6:8] == request[6:8]
+                and reply[14:18] == request[14:18]
+            )
+
+        reply = exchange(self.channel, request, matches)
+        if reply is None:
+            raise DeviceError(
+                f"No valid USB read reply at {address:#x}. Check the cable and close other tools."
+            )
+        return reply[18 : 18 + size]
 
     def read(self, start: int, size: int, progress: Progress | None = None) -> bytes:
         if start < 0 or size < 1 or start + size > FLASH_SIZE:
@@ -104,20 +122,47 @@ class Reader:
 
 
 @contextmanager
-def controller() -> Generator[Reader, None, None]:
-    target = usb_target(devices())
-    if sys.platform == "win32":
-        channel = hid_module().device()
+def windows_lock(root: Path) -> Generator[None, None, None]:
+    import msvcrt
+
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / "usb.lock").open("a+b") as lock:
+        _ = lock.seek(0)
         try:
-            channel.open_path(os.fsencode(target.path))
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
-            channel.close()
-            raise
-    else:
-        channel = LinuxHID(os.fsdecode(target.path))
-    with closing(channel):
-        if usb_target(devices()) != target:
-            raise DeviceError("The connected interfaces changed. Retry with one controller.")
+            raise DeviceError("Another U2CDO process is using USB.") from None
+        try:
+            yield
+        finally:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+@contextmanager
+def interface(*, update_mode: bool = False) -> Generator[Channel, None, None]:
+    with windows_lock(data_dir()) if os.name == "nt" else nullcontext():
+        select_target = boot_target if update_mode else usb_target
+        target = select_target(devices())
+        if sys.platform == "win32":
+            channel = hid_module().device()
+            try:
+                channel.open_path(os.fsencode(target.path))
+            except OSError:
+                channel.close()
+                raise
+        else:
+            channel = LinuxHID(os.fsdecode(target.path))
+        with closing(channel):
+            if select_target(devices()) != target:
+                raise DeviceError("The connected interfaces changed. Retry with one controller.")
+            yield channel
+            if update_mode and select_target(devices()) != target:
+                raise DeviceError("The update interface changed during verification.")
+
+
+@contextmanager
+def controller() -> Generator[Reader, None, None]:
+    with interface() as channel:
         reader = Reader(channel)
         reader.check_controller()
         yield reader

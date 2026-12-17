@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import DeviceError, backup, plan, usb
+from . import DeviceError, backup, bootloader, plan, usb
 from .devices import devices
 from .firmware import TARGETS, snapshot_info
 from .monitor import monitor
@@ -37,6 +37,17 @@ def parser() -> argparse.ArgumentParser:
     )
     _ = inspect.add_argument(
         "--file", type=Path, help="inspect a full backup offline, without verifying its checksum"
+    )
+    boot = sub.add_parser(
+        "bootloader", allow_abbrev=False, help="verify a controller already in USB update mode"
+    )
+    _ = boot.add_argument(
+        "--check",
+        dest="current",
+        required=True,
+        type=Path,
+        metavar="CURRENT",
+        help="compare the full controller memory with a verified current backup",
     )
     group = sub.add_parser("backup", help="save or verify a private 512 KiB controller backup")
     ops = group.add_subparsers(dest="operation", required=True)
@@ -116,6 +127,12 @@ def progress(label: str, done: int, total: int) -> None:
 def run(args: Options) -> object:
     if args.command == "devices":
         return [d.public() for d in devices()]
+    if args.command == "bootloader":
+        if args.current is None:
+            raise DeviceError("Provide a current controller backup.")
+        return bootloader.check(
+            args.current, lambda done, total: progress("Checking controller", done, total)
+        )
     if args.command in ("plan", "restore"):
         if args.current is None or (args.command == "restore" and args.original is None):
             raise DeviceError("Missing backup for offline comparison.")

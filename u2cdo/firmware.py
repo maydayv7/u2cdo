@@ -4,6 +4,7 @@ from typing import Literal, TypedDict
 from . import DeviceError
 
 FLASH_SIZE = 0x80000
+CONTROLLER_ID = 0x301B
 BASE = 0x6000
 END = 0x19000
 RECORD = 0x3F000
@@ -64,8 +65,7 @@ def identify(app: bytes) -> tuple[str, ...] | None:
 
 
 def describe(app: bytes, record: bytes) -> FirmwareInfo:
-    if len(record) < 0x24:
-        raise DeviceError("Incomplete update record.")
+    pending = pending_update(record)
     patches = identify(app)
     digest = sha256(app).hexdigest()
     if patches is None:
@@ -76,7 +76,6 @@ def describe(app: bytes, record: bytes) -> FirmwareInfo:
         name = next((name for name, value in TARGETS.items() if value == digest), "modified")
         profile = f"{name} 1.09"
     version = record[12]
-    pending = any(record[i : i + 4] not in (bytes(4), b"\xff" * 4) for i in (0x18, 0x20))
     return {
         "profile": profile,
         "patches": list(patches) if patches is not None else None,
@@ -84,6 +83,12 @@ def describe(app: bytes, record: bytes) -> FirmwareInfo:
         "pending_update": pending,
         "app_sha256": digest,
     }
+
+
+def pending_update(record: bytes) -> bool:
+    if len(record) < 0x24:
+        raise DeviceError("Incomplete update record.")
+    return any(record[i : i + 4] not in (bytes(4), b"\xff" * 4) for i in (0x18, 0x20))
 
 
 def snapshot_info(data: bytes) -> SnapshotInfo:

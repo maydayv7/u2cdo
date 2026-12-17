@@ -1,2 +1,4 @@
-# Only the vendor interface on the wired connection
+# The running controller uses the vendor interface
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2dc8", ATTRS{idProduct}=="310a", ENV{ID_USB_INTERFACE_NUM}=="02", TAG+="uaccess"
+# The controller and receiver share this ID in update mode
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", ATTRS{idVendor}=="2dc8", ATTRS{idProduct}=="3208", TAG+="uaccess"

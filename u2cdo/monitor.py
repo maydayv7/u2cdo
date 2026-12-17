@@ -7,8 +7,7 @@ import time
 from datetime import UTC, datetime
 from typing import Protocol, final
 
-from . import DeviceError
-from .backup import data_dir
+from . import DeviceError, data_dir
 from .linux import LinuxMonitor
 from .windows import WindowsMonitor
 

@@ -23,6 +23,7 @@ To run from source on Windows, use `py -m pip install .` and `py -m u2cdo device
 | `backup verify FILE --require-stock`      | Also require the original 1.09 firmware                                         |
 | `backup verify FILE --against OTHER`      | Verify both files and compare bootloader and pairing-tolerant address markers   |
 | `inspect --file FILE`                     | Identify a full backup offline without checking the file checksum               |
+| `bootloader --check CURRENT`              | Compare a controller already in USB update mode with its current backup         |
 | `plan --current FILE --profile NAME`      | Preview a Bluetooth profile from a verified backup                              |
 | `restore --check ORIGINAL --current FILE` | Compare the original stock application with the current backup                  |
 | `monitor --scenario baseline`             | Record Bluetooth status, device presence and input activity until Ctrl+C        |

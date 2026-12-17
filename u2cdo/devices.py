@@ -98,7 +98,7 @@ def linux_devices(root: Path = HID_ROOT) -> list[Device]:
             continue
         if mode:
             path = f"/dev/{node.name}"
-            access = os.R_OK | os.W_OK if mode == "usb-vendor" else os.R_OK
+            access = os.R_OK | os.W_OK if mode in ("usb-vendor", "update-mode") else os.R_OK
             result.append(Device(mode, path, os.access(path, access)))
     return result
 
@@ -152,3 +152,14 @@ def usb_target(found: list[Device]) -> Device:
             "USB access denied. Check the hidraw udev rule and reconnect the controller."
         )
     return targets[0]
+
+
+def boot_target(found: list[Device]) -> Device:
+    wired = [item for item in found if item.mode in ("usb-vendor", "receiver", "update-mode")]
+    if len(wired) != 1 or wired[0].mode != "update-mode":
+        raise DeviceError(
+            "Connect one controller already in update mode. Unplug the receiver and other controllers."
+        )
+    if wired[0].accessible is False:
+        raise DeviceError("Update interface access denied. Check the hidraw udev rule.")
+    return wired[0]

@@ -6,9 +6,8 @@ from typing import Literal, final
 
 from . import DeviceError, firmware
 from .backup import validate_for_plan
-from .firmware import BASE, END, FLASH_SIZE, PADDING, PAYLOAD_SIZE, TARGETS
+from .firmware import BASE, CONTROLLER_ID, END, FLASH_SIZE, PADDING, PAYLOAD_SIZE, TARGETS
 
-CONTROLLER_ID = 0x301B
 SECTOR = 4096
 BLOCK = 46
 SIZE = END - BASE
