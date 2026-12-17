@@ -23,6 +23,7 @@ class Options(argparse.Namespace):
     source_backup: Path | None = None
     profile: str = ""
     diff: bool = False
+    simulate: str | None = None
 
 
 def parser() -> argparse.ArgumentParser:
@@ -81,6 +82,13 @@ def parser() -> argparse.ArgumentParser:
             "--original-sha256", dest="sha256", help="original backup digest instead of SHA256SUMS"
         )
         _ = command.add_argument("--diff", action="store_true", help="list changed address ranges")
+        _ = command.add_argument(
+            "--simulate",
+            nargs="?",
+            const="complete",
+            metavar="INTERRUPTION",
+            help="rehearse in memory, optionally stopping at a step such as after:write:10",
+        )
     observe = sub.add_parser(
         "monitor", help="record connection and input changes, without firmware access"
     )
@@ -118,6 +126,7 @@ def run(args: Options) -> object:
             original_sha256=args.sha256,
             source_backup=args.source_backup,
             diff=args.diff,
+            simulate=args.simulate,
         )
     if args.command == "monitor":
         if args.duration is not None and args.duration <= 0:

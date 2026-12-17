@@ -80,13 +80,7 @@ def checked_snapshot(
     path: Path, expected: str | None = None, *, against: bytes | None = None
 ) -> bytes:
     data = backup.verified_bytes(path, expected)
-    info = firmware.snapshot_info(data)
-    if info["pending_update"]:
-        raise DeviceError("A backup has a pending update. Cannot plan a change.")
-    if info["record_version"] != "1.09" or info["patches"] is None:
-        raise DeviceError("Expected a recognized 1.09 controller application and update record.")
-    if not backup.has_unit_markers(data):
-        raise DeviceError("Missing bootloader or controller address markers.")
+    backup.validate_for_plan(data)
     if against is not None and not backup.unit_matches(data, against):
         raise DeviceError("The backups do not have matching controller identifiers.")
     return data
@@ -100,6 +94,7 @@ def preview(
     original_sha256: str | None = None,
     source_backup: Path | None = None,
     diff: bool = False,
+    simulate: str | None = None,
 ) -> dict[str, object]:
     data = checked_snapshot(current)
     before = data[BASE:END]
@@ -143,4 +138,8 @@ def preview(
         result["changes"] = [
             {"address": hex(address), "length": length} for address, length in runs
         ]
+    if simulate is not None:
+        from .simulation import rehearse
+
+        result["simulation"] = rehearse(data, after, stock, simulate)
     return result

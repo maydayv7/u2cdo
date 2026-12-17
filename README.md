@@ -47,6 +47,19 @@ By default, `plan` rebuilds from the verified stock 1.09 payload in bank B. Use 
 Xbox profiles reuse components from the current application or a separate `--source-backup FILE` from the same controller.
 The restore check always requires the original backup. If its checksum file is missing, supply an independent `--original-sha256 HASH`.
 
+## Simulate an update
+
+Add `--simulate` to `plan` or `restore --check` to rehearse an update in memory.
+
+```sh
+python -m u2cdo plan --current CURRENT.bin --profile xbox-rumble --simulate
+python -m u2cdo plan --current CURRENT.bin --profile xbox-rumble --simulate after:write:10
+python -m u2cdo restore --check ORIGINAL.bin --current CURRENT.bin --simulate
+```
+
+Use `before` or `after`, followed by `erase`, `write`, `verify` or `restart` and a step number starting at 1.
+The second example stops after ten simulated writes and rehearses stock recovery on a fresh copy of the interrupted state.
+
 ## Investigation
 
 ```powershell

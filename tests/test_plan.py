@@ -225,3 +225,30 @@ class PlanTests(unittest.TestCase):
         for args in ([], ["--current", "a"], ["--check", "a"], ["--current", "a", "--flash"]):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 _ = main(["restore", *args])
+
+    def test_cli_simulation_keeps_backups_private_and_never_opens_usb(self):
+        current = self.save(snapshot())
+        original = self.save(snapshot("stock"), "original")
+        for cmd, expected in (
+            (["plan", "--profile", "xbox", "--simulate"], "verified"),
+            (["restore", "--check", str(original), "--simulate", "after:write:10"], "interrupted"),
+        ):
+            stream = io.StringIO()
+            with patch("u2cdo.cli.usb.controller") as usb, redirect_stdout(stream):
+                self.assertEqual(main([*cmd, "--current", str(current)]), 0)
+                usb.assert_not_called()
+            result = cast(dict[str, dict[str, object]], json.loads(stream.getvalue()))["simulation"]
+            self.assertEqual(result["outcome"], expected)
+            self.assertTrue(result["protected_memory_unchanged"])
+            if expected == "interrupted":
+                self.assertEqual(result["write_blocks"], 10)
+                self.assertFalse(result["restart_sent"])
+                self.assertEqual(result["recovery"], "stock-verified")
+            self.assertNotIn("unit01", stream.getvalue())
+            self.assertNotIn(str(self.root), stream.getvalue())
+        self.assertEqual(current.read_bytes(), snapshot())
+        self.assertEqual(original.read_bytes(), snapshot("stock"))
+        self.assertEqual(
+            {path for path in self.root.rglob("*") if path.is_file()},
+            {current, original, current.with_name("SHA256SUMS"), original.with_name("SHA256SUMS")},
+        )

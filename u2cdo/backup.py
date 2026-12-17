@@ -6,11 +6,13 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import NotRequired
+from typing import TYPE_CHECKING, NotRequired
 
 from . import DeviceError
 from .firmware import BASE, FLASH_SIZE, SnapshotInfo, snapshot_info
-from .usb import Reader
+
+if TYPE_CHECKING:
+    from .usb import Reader
 
 
 class Verification(SnapshotInfo):
@@ -85,6 +87,16 @@ def unit_matches(first: bytes, second: bytes) -> bool:
     )
 
 
+def validate_for_plan(data: bytes) -> None:
+    info = snapshot_info(data)
+    if info["pending_update"]:
+        raise DeviceError("A backup has a pending update. Cannot plan a change.")
+    if info["record_version"] != "1.09" or info["patches"] is None:
+        raise DeviceError("Expected a recognized 1.09 controller application and update record.")
+    if not has_unit_markers(data):
+        raise DeviceError("Missing bootloader or controller address markers.")
+
+
 def verify(path: Path, expected: str | None = None, against: Path | None = None) -> Verification:
     data = verified_bytes(path, expected)
     result: Verification = {"checksum": "matched", **snapshot_info(data)}
@@ -96,7 +108,7 @@ def verify(path: Path, expected: str | None = None, against: Path | None = None)
 
 
 def create(
-    reader: Reader,
+    reader: "Reader",
     progress: Callable[[int, int, int], None] | None = None,
     root: Path | None = None,
 ) -> SavedBackup:
