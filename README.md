@@ -133,9 +133,18 @@ Run `report --last 2` to compare the latest two sessions, or `report BASELINE.js
 
 ## Development
 
-Run `nix flake check` to check formatting, lint, run BasedPyright and run the hardware-free tests.
+Run `nix flake check` for formatting, lint, BasedPyright, CLI tests and firmware checks.
+Use `nix develop` for individual tools and `python -m unittest discover -s tests` for the CLI tests.
 
-Use `nix develop` for the individual tools. To run just the tests, use `python -m unittest discover -s tests`.
+### Controller firmware
+
+On x86-64 Linux, `nix build .#firmware` builds and checks the TC32 callbacks for firmware 1.09.
+For local builds, `nix develop -c make -C firmware check` writes binaries, ELF files and disassembly to `build/firmware/`.
+Both commands run the C tests on the host and check the linked bytes without a controller or backup.
+
+`ignore_output` reproduces the four bytes used by the input-only Xbox profiles.
+`bounded_rumble` is an offline experiment. It caps each motor at 100 out of 255 and each request at 250 ms.
+Repeated requests can extend vibration. The CLI cannot flash this experiment.
 
 ## Credits
 
@@ -143,4 +152,5 @@ Use `nix develop` for the individual tools. To run just the tests, use `python -
 - [juliazero’s toolkit fork](https://github.com/juliazero/8bitdo-ultimate-2c-toolkit) for Windows USB support and simulation
 - [Pad8Lab](https://github.com/JehuAlv/Pad8Lab) by JehuAlv and contributors for Xbox-compatible Bluetooth input and rumble on Windows
 - [8BitDo 2C reverse engineering](https://github.com/jgus-org/8bitdo-2c-re-flake) by Joshua Gustafson for the flash layout and USB protocols
+- [TC32 toolchain](https://github.com/flyskywhy/tc32/tree/8ec375bb95ef63b6d0a4b18008913c03e7928710) mirrored by flyskywhy for the Linux compiler and binutils
 - [xpadneo](https://github.com/atar-axis/xpadneo) and [SDL](https://github.com/libsdl-org/SDL) for input and paddle mapping references
