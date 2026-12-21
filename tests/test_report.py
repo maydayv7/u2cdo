@@ -26,6 +26,51 @@ def finish(run: Session) -> Row:
 
 
 class ReportTests(unittest.TestCase):
+    def test_battery_before_loss_is_bound_to_one_connection(self):
+        run = session(ble="connected", xinput_slots=[0])
+        run.add(
+            {
+                "event": "battery",
+                "seconds": 1,
+                "status": "available",
+                "level": "low",
+                "identity": "private",
+            }
+        )
+        run.add({"event": "state", "seconds": 8, "ble": "disconnected"})
+        run.add({"event": "state", "seconds": 9, "ble": "connected"})
+        run.add({"event": "state", "seconds": 10, "ble": "disconnected"})
+        summary = run.summary()
+        self.assertNotIn("private", json.dumps(summary))
+        self.assertEqual(summary["battery_samples"], 1)
+        first, second = cast(list[Row], summary["losses"])
+        self.assertEqual(
+            first["battery"], {"percent": None, "level": "low", "charging": None, "sample_age_s": 7}
+        )
+        self.assertNotIn("battery", second)
+
+    def test_unavailable_expired_or_invalid_battery_is_omitted(self):
+        for status, when, percent in (
+            ("stale", 10, 10),
+            ("available", 80, 50),
+            ("available", 10, 101),
+        ):
+            run = session(ble="connected")
+            run.add({"event": "battery", "seconds": 1, "status": "available", "percent": 70})
+            run.add(
+                {
+                    "event": "battery",
+                    "seconds": 2,
+                    "status": status,
+                    "percent": percent,
+                    "level": "private",
+                    "charging": "private",
+                }
+            )
+            run.add({"event": "state", "seconds": when, "ble": "disconnected"})
+            loss = cast(list[Row], run.summary()["losses"])[0]
+            self.assertNotIn("battery", loss)
+
     def test_recent_input_survives_log_throttling_and_a_fast_reconnect(self):
         stream = io.StringIO()
         with redirect_stdout(io.StringIO()):

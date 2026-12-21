@@ -131,6 +131,8 @@ This checks the HID reports visible to the OS. Check bindings separately in Stea
 
 Run `battery` for one reading or `battery --watch --low 20 --interval 30` for terminal alerts.
 
+Use `monitor --battery` to check battery status every 30 seconds during Bluetooth testing. The terminal warns at 20% or a low battery level. The report includes the last available reading before a disconnect if it was sampled within 60 seconds on the same connection.
+
 `sampled_utc` records when the CLI checked the OS. The controller's measurement time may be unknown.
 A delayed reading shows `pending`. If a reading disappears during watch mode, `stale` shows the seconds since the last successful sample in `last_seen_s`.
 

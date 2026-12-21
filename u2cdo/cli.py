@@ -19,6 +19,7 @@ class Options(argparse.Namespace):
     operation: str = ""
     low: int = 20
     watch: bool = False
+    battery: bool = False
     interval: int = 30
     file: Path | None = None
     sha256: str | None = None
@@ -215,6 +216,9 @@ def parser() -> argparse.ArgumentParser:
         "monitor", help="record connection and input changes, without firmware access"
     )
     _ = observe.add_argument(
+        "--battery", action="store_true", help="sample Bluetooth battery every 30 seconds"
+    )
+    _ = observe.add_argument(
         "--duration", type=int, metavar="SECONDS", help="stop automatically after this many seconds"
     )
     _ = observe.add_argument(
@@ -315,7 +319,10 @@ def run(args: Options) -> object:
             raise DeviceError("Duration must be a positive number of seconds.")
         if args.command == "doctor":
             return doctor(args.duration or 8, args.transport)
-        return monitor(args.duration, args.scenario)
+        if args.battery and args.scenario in ("usb", "receiver"):
+            raise DeviceError("Battery monitoring requires a Bluetooth scenario.")
+        read = windows.read_battery if sys.platform == "win32" else linux.read_battery
+        return monitor(args.duration, args.scenario, read if args.battery else None)
     if args.command == "inspect" and args.file is not None:
         return {"checksum": "unchecked", **snapshot_info(backup.load(args.file))}
     if args.command == "backup" and args.operation == "verify":

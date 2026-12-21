@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import cast, final
 
 from . import DeviceError, data_dir
+from .battery import MONITOR_INTERVAL, percentage
 from .monitor import SCENARIOS
 
 WINDOW = 3
@@ -34,14 +35,18 @@ class Loss:
     source: str
     at: float
     recovered: float | None = None
+    battery: Row | None = None
 
     def summary(self) -> Row:
-        return {
+        result: Row = {
             "source": self.source,
             "seconds": self.at,
             "recovered_s": self.recovered,
             "duration_s": None if self.recovered is None else round(self.recovered - self.at, 3),
         }
+        if self.battery is not None:
+            result["battery"] = self.battery
+        return result
 
 
 @final
@@ -60,10 +65,36 @@ class Session:
         self.gaps: list[tuple[float, float]] = []
         self.activity: dict[str, list[float]] = {}
         self.ble_seen = False
+        self.battery_samples = 0
+        self.battery_at = 0.0
+        self.battery: Row | None = None
+
+    def sample_battery(self, row: Row) -> None:
+        self.battery_samples += 1
+        self.battery = None
+        if row.get("status") != "available" or self.state.get("ble") != "connected":
+            return
+        percent = percentage(row.get("percent"))
+        level = row.get("level")
+        if level not in ("empty", "critical", "low", "medium", "high", "full"):
+            level = None
+        if percent is None and level is None:
+            return
+        charging = row.get("charging")
+        self.battery_at = self.end
+        self.battery = {
+            "percent": percent,
+            "level": level,
+            "charging": charging if isinstance(charging, bool) else None,
+        }
 
     def transition(self, source: str, lost: bool, present: bool) -> None:
         if lost and source not in self.pending:
             loss = Loss(source, self.end)
+            if source == "bluetooth" and self.battery is not None:
+                age = self.end - self.battery_at
+                if age <= 2 * MONITOR_INTERVAL and self.scenario not in ("usb", "receiver"):
+                    loss.battery = {**self.battery, "sample_age_s": round(age, 3)}
             self.pending[source] = loss
             self.losses.append(loss)
         if present and source in self.pending:
@@ -78,6 +109,8 @@ class Session:
             if key in row:
                 value = row[key]
                 self.transition(source, self.state.get(key) == up and value in down, value == up)
+                if key == "ble" and value != up:
+                    self.battery = None
                 self.state[key] = value
         self.ble_seen |= self.state.get("ble") == "connected"
         if "xinput_slots" in row or "xinput_error" in row:
@@ -124,6 +157,8 @@ class Session:
                 self.os = system
         elif event == "state":
             self.update(row)
+        elif event == "battery":
+            self.sample_battery(row)
         elif event == "activity":
             source = row.get("source")
             if isinstance(source, str) and source in SOURCES:
@@ -217,6 +252,7 @@ class Session:
             "duration_s": self.end,
             "complete": self.complete,
             "ble_connection_observed": self.ble_seen,
+            "battery_samples": self.battery_samples,
             "observed_ble_losses": sum(loss.source == "bluetooth" for loss in self.losses),
             "ble_losses_with_recent_input": sum(
                 1

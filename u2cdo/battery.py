@@ -4,6 +4,7 @@ import json
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import Executor, Future
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal, TypedDict, final
@@ -12,6 +13,7 @@ from . import DeviceError
 
 type Status = Literal["available", "pending", "unavailable", "disconnected", "ambiguous"]
 type Level = Literal["empty", "critical", "low", "medium", "high", "full"]
+MONITOR_INTERVAL = 30
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,48 @@ class BatteryWatch:
         }
 
 
+def announce(sample: Sample) -> None:
+    for alert in sample["alerts"]:
+        bell = "\a" if sys.stderr.isatty() else ""
+        percent = sample["percent"]
+        detail = f" ({percent}%)" if percent is not None else ""
+        print(f"{bell}Ultimate 2C {alert.replace('-', ' ')}{detail}", file=sys.stderr, flush=True)
+
+
+@final
+class BatterySampler:
+    """Keep slow Bluetooth queries off the input sampling loop"""
+
+    def __init__(self, pool: Executor, read: Callable[[], Reading]):
+        self.pool = pool
+        self.read = read
+        self.watch = BatteryWatch(20)
+        self.pending: Future[Reading] | None = None
+        self.next_poll = 0.0
+
+    def reset(self) -> None:
+        if self.pending is not None:
+            _ = self.pending.cancel()
+            self.pending = None
+        self.watch = BatteryWatch(20)
+        self.next_poll = 0.0
+
+    def poll(self, now: float) -> Sample | None:
+        if self.pending is None:
+            if now >= self.next_poll:
+                self.pending = self.pool.submit(self.read)
+                self.next_poll = now + MONITOR_INTERVAL
+            return None
+        if not self.pending.done():
+            return None
+        try:
+            reading = self.pending.result()
+        except (OSError, RuntimeError, DeviceError):
+            reading = Reading("unavailable", "bluetooth")
+        self.pending = None
+        return self.watch.update(reading, now)
+
+
 def battery(read: Callable[[], Reading], *, watch: bool, interval: int, low: int) -> Sample | None:
     if interval < 5:
         raise DeviceError("Use an interval of at least 5 seconds.")
@@ -112,14 +156,7 @@ def battery(read: Callable[[], Reading], *, watch: bool, interval: int, low: int
             if not watch:
                 return result
             print(json.dumps(result), flush=True)
-            for alert in result["alerts"]:
-                bell = "\a" if sys.stderr.isatty() else ""
-                detail = f" ({reading.percent}%)" if reading.percent is not None else ""
-                print(
-                    f"{bell}Ultimate 2C {alert.replace('-', ' ')}{detail}",
-                    file=sys.stderr,
-                    flush=True,
-                )
+            announce(result)
             time.sleep(interval)
         except KeyboardInterrupt:
             if not watch:

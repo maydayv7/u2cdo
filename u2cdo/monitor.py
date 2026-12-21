@@ -4,10 +4,13 @@ import platform
 import sys
 import tempfile
 import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Protocol, cast, final
 
 from . import DeviceError, data_dir, private_dir
+from .battery import BatterySampler, Reading, announce
 from .linux import LinuxMonitor
 from .windows import WindowsMonitor
 
@@ -101,7 +104,10 @@ def marker_pressed(source: LinuxMonitor | WindowsMonitor) -> bool:
 
 
 def observe(
-    source: LinuxMonitor | WindowsMonitor, timeline: Timeline, duration: int | None
+    source: LinuxMonitor | WindowsMonitor,
+    timeline: Timeline,
+    duration: int | None,
+    sampler: BatterySampler | None = None,
 ) -> None:
     refresh = previous = timeline.start
     heartbeat = timeline.start + 5
@@ -120,9 +126,21 @@ def observe(
             timeline.gaps += 1
             timeline.emit("observation_gap", tick, length_s=round(tick - previous, 3))
         previous = tick
+        previous_link = timeline.state.get("ble")
         for status in events:
             timeline.update(tick, {"ble": status})
         timeline.update(tick, {**state, **signals, "ble": source.link}, changes)
+        if (
+            sampler
+            and previous_link == "connected"
+            and (source.link != "connected" or "disconnected" in events or "ambiguous" in events)
+        ):
+            sampler.reset()
+        if sampler and source.link == "connected":
+            sample = sampler.poll(tick)
+            if sample is not None:
+                timeline.emit("battery", tick, **sample)
+                announce(sample)
         if timeline.stream is not None and marker_pressed(source):
             timeline.report(tick, "marker")
         if tick >= heartbeat:
@@ -194,7 +212,9 @@ def doctor(duration: int, transport: str) -> dict[str, object]:
         source.close()
 
 
-def monitor(duration: int | None, scenario: str) -> None:
+def monitor(
+    duration: int | None, scenario: str, read_battery: Callable[[], Reading] | None = None
+) -> None:
     root = private_dir(data_dir(), "logs")
     now = datetime.now(UTC)
     source = backend()
@@ -220,11 +240,13 @@ def monitor(duration: int | None, scenario: str) -> None:
                 version=platform.version() if os.name == "nt" else platform.release(),
                 scenario=scenario,
             )
-            try:
-                observe(source, timeline, duration)
-            except KeyboardInterrupt:
-                pass
-            finally:
-                timeline.report(time.monotonic(), "stop")
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                sampler = BatterySampler(pool, read_battery) if read_battery else None
+                try:
+                    observe(source, timeline, duration, sampler)
+                except KeyboardInterrupt:
+                    pass
+                finally:
+                    timeline.report(time.monotonic(), "stop")
     finally:
         source.close()

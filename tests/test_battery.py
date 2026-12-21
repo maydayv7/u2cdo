@@ -3,6 +3,7 @@ import io
 import json
 import sys
 import unittest
+from concurrent.futures import Future
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,7 +11,7 @@ from typing import cast
 from unittest.mock import Mock, patch
 
 from u2cdo import linux, windows
-from u2cdo.battery import BatteryWatch, Reading
+from u2cdo.battery import BatterySampler, BatteryWatch, Reading
 from u2cdo.cli import main
 from u2cdo.devices import Device
 
@@ -181,6 +182,63 @@ class WindowsBatteryTests(unittest.TestCase):
 
 
 class AlertTests(unittest.TestCase):
+    def test_background_samples_never_wait_or_accumulate(self):
+        first = Future[Reading]()
+        second = Future[Reading]()
+        submit = Mock(side_effect=[first, second])
+        sampler = BatterySampler(Mock(submit=submit), Mock())
+        self.assertIsNone(sampler.poll(1))
+        self.assertIsNone(sampler.poll(2))
+        self.assertEqual(submit.call_count, 1)
+        first.set_result(Reading("available", "xinput", "private", level="low"))
+        sample = sampler.poll(3)
+        if sample is None:
+            self.fail("Missing battery sample")
+        self.assertEqual(sample["alerts"], ["low-battery"])
+        self.assertNotIn("private", json.dumps(sample))
+        self.assertIsNone(sampler.poll(30))
+        self.assertEqual(submit.call_count, 1)
+        self.assertIsNone(sampler.poll(31))
+        self.assertIsNone(sampler.poll(65))
+        self.assertEqual(submit.call_count, 2)
+        second.set_exception(OSError("private"))
+        missing = sampler.poll(66)
+        if missing is None:
+            self.fail("Missing status after query failure")
+        self.assertEqual(missing["status"], "stale")
+        self.assertIsNone(missing["level"])
+
+    def test_disconnect_discards_in_flight_read(self):
+        old = Future[Reading]()
+        self.assertTrue(old.set_running_or_notify_cancel())
+        fresh = Future[Reading]()
+        sampler = BatterySampler(Mock(submit=Mock(side_effect=[old, fresh])), Mock())
+        self.assertIsNone(sampler.poll(1))
+        sampler.reset()
+        old.set_result(Reading("available", "bluez", "old", percent=2))
+        self.assertIsNone(sampler.poll(2))
+        fresh.set_result(Reading("available", "bluez", "new", percent=80))
+        sample = sampler.poll(3)
+        if sample is None:
+            self.fail("Missing fresh sample")
+        self.assertEqual(sample["percent"], 80)
+        self.assertEqual(sample["alerts"], [])
+
+    def test_monitor_battery_is_opt_in_and_only_for_bluetooth(self):
+        for platform in ("linux", "win32"):
+            with (
+                patch("sys.platform", platform),
+                patch("u2cdo.cli.monitor", return_value=None) as monitor,
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(main(["monitor"]), 0)
+                monitor.assert_called_once_with(None, "baseline", None)
+                self.assertEqual(main(["monitor", "--battery"]), 0)
+                read = linux.read_battery if platform == "linux" else windows.read_battery
+                monitor.assert_called_with(None, "baseline", read)
+                self.assertEqual(main(["monitor", "--scenario", "usb", "--battery"]), 1)
+                self.assertEqual(monitor.call_count, 2)
+
     def test_exact_threshold_rebound_and_rearm(self):
         tracker = BatteryWatch(20)
         values = [21, 20, 19, 23, 20, 25, 18, 0]
