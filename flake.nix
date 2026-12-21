@@ -62,7 +62,7 @@
       version = "1.09";
       src = fileset.toSource {
         root = ./.;
-        fileset = fileset.unions [./firmware cliSource];
+        fileset = fileset.unions [./firmware ./LICENSE ./README.md cliSource];
       };
 
       nativeBuildInputs = [tc32 firmwarePython];
@@ -72,8 +72,9 @@
       dontFixup = true;
       installPhase = ''
         mkdir -p "$out"
-        cp build/firmware/*.{bin,dis,elf} firmware/outputs.sha256 "$out/"
+        cp build/firmware/*.{bin,dis,elf} firmware/outputs.sha256 LICENSE README.md "$out/"
       '';
+      meta.license = pkgs.lib.licenses.gpl3Plus;
     };
 
     package = pkgs.python3Packages.buildPythonApplication {
@@ -84,6 +85,8 @@
         root = ./.;
         fileset = fileset.unions [
           ./pyproject.toml
+          ./LICENSE
+          ./README.md
           cliSource
           (fileset.fileFilter (file: file.hasExt "py") ./tests)
         ];
@@ -93,6 +96,7 @@
       makeWrapperArgs = ["--prefix" "PATH" ":" (pkgs.lib.makeBinPath [pkgs.systemd])];
       installCheckPhase = "python -m unittest discover -s tests";
       pythonImportsCheck = ["u2cdo.cli"];
+      meta.license = pkgs.lib.licenses.gpl3Plus;
       meta.mainProgram = "u2cdo";
     };
   in {

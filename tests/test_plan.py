@@ -18,33 +18,19 @@ PAYLOAD = bytes(range(256)) * (fw.PAYLOAD_SIZE // 256)
 STOCK = PAYLOAD + fw.PADDING
 
 
-def xbox_app(*, rumble: bool, timing: bool) -> bytes:
-    app = bytearray(STOCK)
-    for start, end in patches.XBOX_REGIONS:
-        app[start - fw.BASE : end - fw.BASE] = b"X" * (end - start)
-    pos = 0x18390 - fw.BASE
-    if rumble:
-        app[pos : pos + 112] = b"R" * 112
-    else:
-        app[pos : pos + 4] = bytes.fromhex("00a07007")
-    if timing:
-        app[0xA0DE - fw.BASE : 0xA0E6 - fw.BASE] = bytes.fromhex("0aa00aa100a2c8a3")
-    return bytes(app)
+INITIAL = b"X" * fw.PAYLOAD_SIZE + fw.PADDING
+OTHER = b"Y" * fw.PAYLOAD_SIZE + fw.PADDING
+CUSTOM_HASH = "587791b358386431aebc790e41fa38ae8f0deeb74761cdc792afa880965eb6cc"
 
 
-APPS = {
-    "stock": STOCK,
-    "xbox": xbox_app(rumble=False, timing=False),
-    "xbox-timing": xbox_app(rumble=False, timing=True),
-    "xbox-rumble": xbox_app(rumble=True, timing=False),
-    "xbox-rumble-timing": xbox_app(rumble=True, timing=True),
-}
-
-
-def snapshot(profile: str = "xbox-rumble-timing") -> bytes:
+def snapshot(profile: str = "initial") -> bytes:
     buf = bytearray(fw.FLASH_SIZE)
     buf[0:4] = b"boot"
-    buf[fw.BASE : fw.END] = APPS[profile]
+    buf[fw.BASE : fw.END] = (
+        {"initial": INITIAL, "other": OTHER}[profile]
+        if profile in ("initial", "other")
+        else plan.build(STOCK, profile)
+    )
     buf[fw.RECORD + 12] = 109
     buf[fw.BANK_B : fw.BANK_B + len(PAYLOAD)] = PAYLOAD
     buf[0x76000:0x76006] = b"unit01"
@@ -54,13 +40,16 @@ def snapshot(profile: str = "xbox-rumble-timing") -> bytes:
 class PlanFixture(unittest.TestCase):
     @override
     def setUp(self) -> None:
-        hashes = {k: sha256(v).hexdigest() for k, v in APPS.items()}
         profiles = {
-            digest: fw.PROFILES[fw.TARGETS[k]] for k, digest in hashes.items() if k != "stock"
+            sha256(INITIAL).hexdigest(): ("fixture",),
+            sha256(OTHER).hexdigest(): ("another-fixture",),
+            CUSTOM_HASH: fw.CUSTOM,
         }
         _ = self.enterContext(patch.object(fw, "STOCK", sha256(PAYLOAD).hexdigest()))
         self.enterContext(patch.dict(fw.PROFILES, profiles))
-        self.enterContext(patch.dict(fw.TARGETS, hashes))
+        self.enterContext(
+            patch.dict(fw.TARGETS, {"stock": sha256(STOCK).hexdigest(), "custom": CUSTOM_HASH})
+        )
 
     @cached_property
     def root(self) -> Path:
@@ -76,43 +65,35 @@ class PlanFixture(unittest.TestCase):
 
 
 class PlanTests(PlanFixture):
-    def test_all_profiles_rebuild_exactly(self):
-        current = self.save(snapshot())
-        for profile, expected in APPS.items():
-            with self.subTest(profile=profile):
-                self.assertEqual(plan.build(STOCK, APPS["xbox-rumble-timing"], profile), expected)
-                result = plan.preview(current, profile)
-                count = sum(
-                    x != y for x, y in zip(APPS["xbox-rumble-timing"], expected, strict=True)
-                )
-                self.assertEqual(result["changed_bytes"], count)
-                self.assertEqual(result["no_change"], profile == "xbox-rumble-timing")
-                self.assertEqual(result["pairing_may_change"], profile == "stock")
-                self.assertFalse(result["original_checked"])
-                self.assertEqual(result["target_app_sha256"], sha256(expected).hexdigest())
-        self.assertEqual(current.read_bytes(), snapshot())
-
-    def test_precision_and_ring_changes_do_not_leak_into_target(self):
-        extra = bytearray(APPS["xbox-rumble-timing"])
-        extra[0x18400 - fw.BASE] ^= 1
-        extra[0x7640 - fw.BASE] ^= 1
-        digest = sha256(extra).hexdigest()
-        with patch.dict(fw.PROFILES, {digest: fw.XBOX + fw.PRECISION}):
-            self.assertEqual(plan.build(STOCK, bytes(extra), "xbox"), APPS["xbox"])
+    def test_custom_always_rebuilds_from_stock(self):
+        for profile in ("stock", "custom"):
+            expected = plan.build(STOCK, profile)
+            for installed in ("initial", "other", "stock", "custom"):
+                with self.subTest(installed=installed, profile=profile):
+                    data = snapshot(installed)
+                    current = self.save(data)
+                    result = plan.preview(current, profile)
+                    count = sum(
+                        x != y for x, y in zip(data[fw.BASE : fw.END], expected, strict=True)
+                    )
+                    self.assertEqual(result["changed_bytes"], count)
+                    self.assertEqual(result["no_change"], installed == profile)
+                    self.assertEqual(result["pairing_may_change"], installed != profile)
+                    self.assertFalse(result["original_checked"])
+                    self.assertEqual(result["target_app_sha256"], sha256(expected).hexdigest())
+                    self.assertEqual(current.read_bytes(), data)
 
     def test_reject_corrupt_or_unknown_components(self):
-        for bad in (STOCK[:-1], STOCK[:-1] + b"X", APPS["xbox"]):
+        for bad in (STOCK[:-1], STOCK[:-1] + b"X", INITIAL):
             with self.assertRaises(DeviceError):
-                _ = plan.build(bad, APPS["xbox-rumble-timing"], "xbox")
-            with self.assertRaises(DeviceError):
-                _ = plan.build(STOCK, bad, "xbox-rumble")
+                _ = plan.build(bad, "custom")
         with self.assertRaises(DeviceError):
-            _ = plan.build(STOCK, APPS["xbox-rumble-timing"], "unsafe")
+            _ = plan.build(STOCK, "unknown")
         with (
-            patch.object(plan, "NO_RUMBLE", b"oops"),
+            patch.object(patches, "assemble", return_value=OTHER),
             self.assertRaisesRegex(DeviceError, "target hash"),
         ):
-            _ = plan.build(STOCK, APPS["xbox-rumble-timing"], "xbox")
+            _ = plan.build(STOCK, "custom")
 
     def test_diff_addresses_include_first_and_last_byte(self):
         other = bytearray(STOCK)
@@ -148,48 +129,13 @@ class PlanTests(PlanFixture):
         self.assertTrue(result["original_checked"])
         self.assertEqual(result["stock_source"], "original")
 
-    def test_reject_foreign_original_or_patch_source(self):
+    def test_reject_foreign_original(self):
         current = self.save(snapshot())
         for pos in (0x76003, 12):
             other = bytearray(snapshot("stock"))
             other[pos] ^= 1
             with self.assertRaisesRegex(DeviceError, "identifiers"):
                 _ = plan.preview(current, "stock", original=self.save(bytes(other), "other"))
-            other[fw.BASE : fw.END] = APPS["xbox-rumble-timing"]
-            with self.assertRaisesRegex(DeviceError, "identifiers"):
-                _ = plan.preview(current, "xbox", source_backup=self.save(bytes(other), "other"))
-
-    def test_separate_source_after_stock_restore(self):
-        current = self.save(snapshot("stock"))
-        with self.assertRaisesRegex(DeviceError, "--source-backup"):
-            _ = plan.preview(current, "xbox")
-        donor = self.save(snapshot(), "donor")
-        result = plan.preview(current, "xbox", source_backup=donor)
-        self.assertEqual(result["target_patches"], ["bt_xbox"])
-        _ = donor.write_bytes(snapshot("stock"))
-        with self.assertRaisesRegex(DeviceError, "checksum"):
-            _ = plan.preview(current, "xbox", source_backup=donor)
-
-    def test_cli_rebuilds_combined_profile_from_separate_backup(self):
-        current = self.save(snapshot("stock"))
-        source = self.save(snapshot(), "source")
-        profile = "xbox-rumble-timing"
-        args = [
-            "plan",
-            "--profile",
-            profile,
-            "--current",
-            str(current),
-            "--source-backup",
-            str(source),
-        ]
-        out = io.StringIO()
-        with redirect_stdout(out):
-            self.assertEqual(main(args), 0)
-        result = cast(dict[str, object], json.loads(out.getvalue()))
-        self.assertEqual(result["profile"], profile)
-        self.assertEqual(result["target_app_sha256"], fw.TARGETS[profile])
-        self.assertEqual(fw.snapshot_info(source.read_bytes())["profile"], f"{profile} 1.09")
 
     def test_verify_both_inputs_even_when_unchanged(self):
         current = self.save(snapshot("stock"))
@@ -209,7 +155,7 @@ class PlanTests(PlanFixture):
     def test_cli_is_offline_and_never_exports_backup_data(self):
         current = self.save(snapshot())
         original = self.save(snapshot("stock"), "original")
-        for command in (["plan", "--profile", "xbox"], ["restore", "--check", str(original)]):
+        for command in (["plan", "--profile", "custom"], ["restore", "--check", str(original)]):
             out = io.StringIO()
             with patch("u2cdo.cli.usb.controller") as usb, redirect_stdout(out):
                 self.assertEqual(main([*command, "--current", str(current), "--diff"]), 0)
@@ -233,7 +179,7 @@ class PlanTests(PlanFixture):
         current = self.save(snapshot())
         original = self.save(snapshot("stock"), "original")
         for cmd, expected in (
-            (["plan", "--profile", "xbox", "--simulate"], "verified"),
+            (["plan", "--profile", "custom", "--simulate"], "verified"),
             (["restore", "--check", str(original), "--simulate", "after:write:10"], "interrupted"),
         ):
             stream = io.StringIO()
@@ -270,9 +216,9 @@ class PlanTests(PlanFixture):
             patch("u2cdo.recovery.data_dir", return_value=self.root),
             patch("u2cdo.usb.interface") as usb,
         ):
-            for digest in ("", fw.TARGETS["xbox"][:12], fw.TARGETS["stock"]):
+            for digest in ("", fw.TARGETS["custom"][:12], fw.TARGETS["stock"]):
                 with self.assertRaisesRegex(DeviceError, "Target hash mismatch"):
-                    _ = recovery.preflight(current, original, "xbox", digest)
+                    _ = recovery.preflight(current, original, "custom", digest)
             with self.assertRaisesRegex(DeviceError, "stock 1.09"):
                 _ = recovery.preflight(current, current, "stock", fw.TARGETS["stock"])
             for cut in ("before:erase:1", "after:restart:1", "complete"):
@@ -280,15 +226,14 @@ class PlanTests(PlanFixture):
                     _ = recovery.preflight(
                         current, original, "stock", fw.TARGETS["stock"], interrupt=cut
                     )
-            for profile in APPS:
+            for profile in fw.TARGETS:
                 result = recovery.preflight(current, original, profile, fw.TARGETS[profile].upper())
-                changed = profile != "xbox-rumble-timing"
-                self.assertEqual(result["erase_bytes"], 77824 if changed else 0)
+                self.assertEqual(result["erase_bytes"], 77824)
                 self.assertTrue(result["target_confirmed"])
                 self.assertFalse(result["hardware_checked"])
                 self.assertEqual(result["stock_app_sha256"], fw.TARGETS["stock"])
                 self.assertEqual(
-                    cast(dict[str, object], result["simulation"])["restart_sent"], changed
+                    cast(dict[str, object], result["simulation"])["restart_sent"], True
                 )
                 restore = cast(dict[str, object], result["stock_restore"])
                 self.assertEqual(restore["restart_sent"], profile != "stock")
@@ -313,9 +258,9 @@ class PlanTests(PlanFixture):
                             "preflight",
                             *args,
                             "--profile",
-                            "xbox",
+                            "custom",
                             "--confirm-target",
-                            fw.TARGETS["xbox"],
+                            fw.TARGETS["custom"],
                             "--interrupt",
                             "after:write:10",
                         ]
@@ -388,7 +333,11 @@ class PlanTests(PlanFixture):
         with patch("u2cdo.recovery.data_dir", return_value=self.root):
             for sector, erased in ((18, 19), (19, 0)):
                 result = recovery.preflight(
-                    current, original, "xbox", fw.TARGETS["xbox"], interrupt=f"after:erase:{sector}"
+                    current,
+                    original,
+                    "custom",
+                    fw.TARGETS["custom"],
+                    interrupt=f"after:erase:{sector}",
                 )
                 sim = cast(dict[str, object], result["simulation"])
                 checked = recovery.check(Path(str(sim["recovery_record"])), current, original)

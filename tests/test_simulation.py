@@ -33,13 +33,17 @@ class SimulationTests(unittest.TestCase):
         _ = self.enterContext(patch.object(fw, "STOCK", sha256(PAYLOAD).hexdigest()))
         self.enterContext(
             patch.dict(
-                fw.TARGETS, {"stock": sha256(STOCK).hexdigest(), "xbox": sha256(TARGET).hexdigest()}
+                fw.TARGETS,
+                {"stock": sha256(STOCK).hexdigest(), "custom": sha256(TARGET).hexdigest()},
             )
         )
         self.enterContext(
             patch.dict(
                 fw.PROFILES,
-                {sha256(INITIAL).hexdigest(): fw.XBOX, sha256(TARGET).hexdigest(): ("bt_xbox",)},
+                {
+                    sha256(INITIAL).hexdigest(): ("fixture",),
+                    sha256(TARGET).hexdigest(): ("another-fixture",),
+                },
             )
         )
 

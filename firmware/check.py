@@ -30,9 +30,9 @@ def check_rumble(directory: Path, descriptor: ReportDescriptor) -> None:
         mask, _, _, left, right, hold, _, _ = (int(f.get_values(packet)[0]) for f in fields)
         if (mask, hold) != case:
             raise SystemExit(f"Unexpected rumble mask or duration in sample {index}")
-        strong = min(left, 100) if mask & 2 else 0
-        weak = min(right, 100) if mask & 1 else 0
-        motors = (strong, weak, min(hold, 25)) if hold and (strong or weak) else (0, 0, 1)
+        strong = (min(left, 100) * 255 + 50) // 100 if mask & 2 else 0
+        weak = (min(right, 100) * 255 + 50) // 100 if mask & 1 else 0
+        motors = (strong, weak, hold) if hold and (strong or weak) else (0, 0, 1)
         if samples[i + 8 : i + 11] != bytes(motors):
             raise SystemExit(f"Unexpected motor output for mask {mask} and duration {hold}")
 
@@ -98,7 +98,7 @@ def check_report_map(directory: Path) -> None:
 def check_input(directory: Path) -> None:
     start, end = patches.INPUT_PACKER
     code = (directory / "input.bin").read_bytes()
-    listing = (directory / "input.dis").read_text()
+    listing = (directory / "controller.dis").read_text()
     if not 0 < len(code) <= end - start or f"{start:08x} <send_input>:" not in listing:
         raise SystemExit("Input packer does not match the 1.09 slot")
     if "1458c <notify_input>" not in listing or "1abc <finish_input>" not in listing:
@@ -108,18 +108,28 @@ def check_input(directory: Path) -> None:
 
 def check_output(directory: Path) -> None:
     capacity = firmware.BASE + firmware.PAYLOAD_SIZE - patches.OUTPUT
-    for name in ("ignore_output", "bounded_rumble"):
-        code = (directory / f"{name}.bin").read_bytes()
-        listing = (directory / f"{name}.dis").read_text()
-        if not 0 < len(code) <= capacity:
-            raise SystemExit(f"{name} does not fit the {capacity}-byte output slot")
-        if f"{patches.OUTPUT:08x} <{name}>:" not in listing:
-            raise SystemExit(f"{name} must start at {patches.OUTPUT:#x}")
-        if name == "ignore_output" and code != patches.NO_RUMBLE:
-            raise SystemExit("The input-only callback differs from the CLI profile")
-        if name == "bounded_rumble" and "fa68 <motor_set>" not in listing:
-            raise SystemExit("The rumble callback must call the stock 1.09 motor setter")
-        print(f"{name} uses {len(code)}/{capacity} bytes at {patches.OUTPUT:#x}")
+    code = (directory / "rumble.bin").read_bytes()
+    listing = (directory / "controller.dis").read_text()
+    if not 0 < len(code) <= capacity or f"{patches.OUTPUT:08x} <rumble>:" not in listing:
+        raise SystemExit("Rumble callback does not match the 1.09 slot")
+    callback = listing.split("<rumble>:", 1)[1].split("\n\n", 1)[0]
+    if "<game_motor>" not in callback or "<motor_set>" in callback:
+        raise SystemExit("The rumble callback must use the USB settings")
+    for address, name in (
+        (0xA2DC, "two_sweeps"),
+        (0xA480, "idle_task"),
+        (0xA484, "rest_main_poll"),
+        (0xA4AE, "stall_hook"),
+        (0xB5C0, "battery_pct"),
+        (0xDCE6, "game_motor"),
+        (0xEAF4, "game_motor"),
+    ):
+        if not any(
+            line.strip().startswith(f"{address:x}:") and f"<{name}>" in line
+            for line in listing.splitlines()
+        ):
+            raise SystemExit(f"Missing {name} hook at {address:#x}")
+    print(f"rumble uses {len(code)}/{capacity} bytes at {patches.OUTPUT:#x}")
 
 
 if __name__ == "__main__":

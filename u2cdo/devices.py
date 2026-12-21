@@ -12,7 +12,6 @@ if TYPE_CHECKING:
 USB = (0x2DC8, 0x310A)
 BT = (0x2DC8, 0x301B)
 ELITE = (0x045E, 0x0B22)
-XBOX_BLUETOOTH = ((0x045E, 0x0B13), ELITE)
 RECEIVER = (0x2DC8, 0x301C)
 BOOT = (0x2DC8, 0x3208)
 VENDOR_PAGE = 0xFF7A
@@ -42,7 +41,7 @@ def classify(
     if bluetooth:
         if ids == BT:
             return "bluetooth"
-        if ids in XBOX_BLUETOOTH and not microsoft:
+        if ids == ELITE and not microsoft:
             return "bluetooth-xbox-candidate"
     elif ids == USB and page == VENDOR_PAGE:
         return "usb-vendor"

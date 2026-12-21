@@ -18,6 +18,7 @@ class VirtualBootloader:
         self.erased = 0
         self.blank_checked: int = 0
         self.written = 0
+        self.next_offset: int = 0
         self.verified: int = 0
         self.restarted = False
 
@@ -49,27 +50,34 @@ class VirtualBootloader:
             if sectors < SECTORS:
                 return None
         elif command == WRITE:
+            offset = address - BASE
+            tail = offset >= PAYLOAD_SIZE
             if (
                 (not self.already_erased and self.erased != SECTORS)
                 or self.blank_checked not in (0, SIZE)
-                or address != BASE + self.written
+                or self.verified
+                or offset < self.next_offset
+                or offset >= SIZE
+                or (offset != self.next_offset and self.next_offset < PAYLOAD_SIZE)
+                or (tail and (offset - PAYLOAD_SIZE) % BLOCK)
                 or parameter != PAYLOAD_SIZE
                 or not length
-                or length != min(BLOCK, PAYLOAD_SIZE - self.written)
+                or length != min(BLOCK, (SIZE if tail else PAYLOAD_SIZE) - offset)
                 or any(packet[17 + length :])
             ):
                 raise DeviceError("Invalid simulated write.")
             data = packet[17 : 17 + length]
             if checksum != crc16(data):
                 raise DeviceError("Simulated write checksum mismatch.")
-            for i, byte in enumerate(data, self.written):
+            for i, byte in enumerate(data, offset):
                 self.app[i] &= byte
             self.written += length
+            self.next_offset = offset + length
         elif command == READ:
             checking_erase = not self.written and self.erased == SECTORS
             offset = self.blank_checked if checking_erase else self.verified
             if (
-                (not checking_erase and self.written != PAYLOAD_SIZE)
+                (not checking_erase and self.written < PAYLOAD_SIZE)
                 or address != BASE + offset
                 or not length
                 or length != parameter
@@ -122,10 +130,10 @@ def replay(application: bytes, target: bytes, completed: int) -> VirtualBootload
         raise DeviceError("A blank application has no erase to interrupt.")
     completed -= SECTORS
 
-    for offset in range(0, PAYLOAD_SIZE, BLOCK):
+    for offset, end in boot_reports.write_ranges(target):
         if not completed:
             return device
-        data = target[offset : min(offset + BLOCK, PAYLOAD_SIZE)]
+        data = target[offset:end]
         _expect(device, boot_reports.write_block(offset, data))
         completed -= 1
     for offset in range(0, SIZE, BLOCK):

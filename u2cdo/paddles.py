@@ -63,7 +63,7 @@ def _reader() -> Generator[Callable[[], bytes], None, None]:
     pads = [device for device in found if device.paddle_input]
     if len(pads) != 1 or any(device.mode != "bluetooth-xbox-candidate" for device in found):
         raise DeviceError(
-            "Connect one Ultimate 2C with a paddle profile over Bluetooth and unplug USB and the receiver."
+            "Connect one Ultimate 2C running custom firmware over Bluetooth and unplug USB and the receiver."
         )
     pad = pads[0]
     if pad.accessible is False:

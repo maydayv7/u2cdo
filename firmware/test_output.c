@@ -5,7 +5,7 @@
 
 static unsigned int calls, strong, weak, ticks;
 
-void motor_set(unsigned int left, unsigned int right, unsigned int hold) {
+void game_motor(unsigned int left, unsigned int right, unsigned int hold) {
   ++calls;
   strong = left;
   weak = right;
@@ -15,14 +15,14 @@ void motor_set(unsigned int left, unsigned int right, unsigned int hold) {
 static void expect(const unsigned char *packet, unsigned int left,
                    unsigned int right, unsigned int hold) {
   calls = 0;
-  assert(bounded_rumble(packet) == 0);
+  assert(rumble(packet) == 0);
   assert(calls == 1);
   assert(strong == left && weak == right && ticks == hold);
 }
 
 static void ignore(const unsigned char *packet) {
   calls = 0;
-  assert(bounded_rumble(packet) == 0);
+  assert(rumble(packet) == 0);
   assert(calls == 0);
 }
 
@@ -35,9 +35,8 @@ static void emit_samples(unsigned char *packet) {
     for (unsigned int i = 0; i < sizeof(durations); ++i) {
       report[5] = durations[i];
       calls = 0;
-      assert(ignore_output(packet) == 0 && calls == 0);
-      assert(bounded_rumble(packet) == 0 && calls == 1);
-      assert(strong <= 100 && weak <= 100 && ticks <= 25);
+      assert(rumble(packet) == 0 && calls == 1);
+      assert(strong <= 255 && weak <= 255 && ticks <= 255);
       const unsigned char motors[] = {strong, weak, ticks};
       assert(fwrite(report, 8, 1, stdout) == 1);
       assert(fwrite(motors, sizeof(motors), 1, stdout) == 1);
@@ -51,8 +50,6 @@ int main(void) {
       3, 97, 98, 80, 40, 10, 17,   4,
   };
   unsigned char *report = packet + 9;
-  assert(ignore_output(NULL) == 0);
-  assert(ignore_output(packet) == 0);
   assert(calls == 0);
 
   ignore(NULL);
@@ -69,7 +66,7 @@ int main(void) {
     else if ((mask & 3) == 0)
       expect(packet, 0, 0, 1);
     else
-      expect(packet, mask & 2 ? 80 : 0, mask & 1 ? 40 : 0, 10);
+      expect(packet, mask & 2 ? 204 : 0, mask & 1 ? 102 : 0, 10);
   }
 
   emit_samples(packet);
@@ -77,20 +74,20 @@ int main(void) {
   for (unsigned int level = 0; level <= 255; ++level) {
     report[3] = level;
     report[4] = 255 - level;
-    unsigned int left = report[3] < 100 ? report[3] : 100;
-    unsigned int right = report[4] < 100 ? report[4] : 100;
+    unsigned int left = report[3] < 100 ? (report[3] * 255 + 50) / 100 : 255;
+    unsigned int right = report[4] < 100 ? (report[4] * 255 + 50) / 100 : 255;
     for (unsigned int duration = 0; duration <= 255; ++duration) {
       report[5] = duration;
       if (!duration)
         expect(packet, 0, 0, 1);
       else
-        expect(packet, left, right, duration < 25 ? duration : 25);
+        expect(packet, left, right, duration);
     }
   }
 
   report[3] = report[4] = 255;
   for (int i = 0; i < 1000; ++i)
-    expect(packet, 100, 100, 25);
+    expect(packet, 255, 255, 255);
   report[3] = report[4] = 0;
   expect(packet, 0, 0, 1);
   return 0;

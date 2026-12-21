@@ -82,7 +82,7 @@ def _read(path: Path) -> tuple[bytes, str, str]:
     if (
         info.get("format") != FORMAT
         or not isinstance(profile, str)
-        or profile not in plan.PLAN_PROFILES
+        or profile not in TARGETS
         or not isinstance(cut, str)
     ):
         raise DeviceError("Unsupported recovery record.")
@@ -90,9 +90,7 @@ def _read(path: Path) -> tuple[bytes, str, str]:
 
 
 def _interrupt(prepared: plan.Prepared, cut: str) -> tuple[bytes, simulation.Checkpoint, int]:
-    sim, checkpoint, device = simulation.simulate(
-        prepared.saved, prepared.target, cut, stock=prepared.stock
-    )
+    sim, checkpoint, device = simulation.simulate(prepared.saved, prepared.target, cut)
     if checkpoint is None or not sim.completed or sim.restarted:
         raise DeviceError("Choose an interruption after the first erase and before restart.")
     return bytes(sim.memory), checkpoint, device.requests
@@ -104,14 +102,12 @@ def reviewed(
     profile: str,
     confirm_target: str,
     original_sha256: str | None,
-    source_backup: Path | None,
 ) -> plan.Prepared:
     prepared = plan.prepare(
         current,
         profile,
         original=original,
         original_sha256=original_sha256,
-        source_backup=source_backup,
     )
     if prepared.original_hash is None or sha256(prepared.stock).hexdigest() != TARGETS["stock"]:
         raise DeviceError("Expected a verified original stock 1.09 backup.")
@@ -176,10 +172,9 @@ def preflight(
     confirm_target: str,
     *,
     original_sha256: str | None = None,
-    source_backup: Path | None = None,
     interrupt: str | None = None,
 ) -> dict[str, object]:
-    prepared = reviewed(current, original, profile, confirm_target, original_sha256, source_backup)
+    prepared = reviewed(current, original, profile, confirm_target, original_sha256)
     result = {
         **prepared.details,
         "target_confirmed": True,
@@ -211,12 +206,9 @@ def check(
     original: Path,
     *,
     original_sha256: str | None = None,
-    source_backup: Path | None = None,
 ) -> dict[str, object]:
     if record.name in USB_RECORDS:
-        prepared = reviewed(
-            current, original, "stock", TARGETS["stock"], original_sha256, source_backup
-        )
+        prepared = reviewed(current, original, "stock", TARGETS["stock"], original_sha256)
         return {
             "offline": True,
             "hardware_checked": False,
@@ -230,7 +222,6 @@ def check(
         profile,
         original=original,
         original_sha256=original_sha256,
-        source_backup=source_backup,
     )
     # Reconstruct the interrupted application from verified backups, never from record data
     interrupted, checkpoint, _ = _interrupt(prepared, cut)

@@ -151,8 +151,8 @@ class BackupTests(unittest.TestCase):
 
     def test_profile_requires_entire_application(self):
         app = self.data[firmware.BASE : firmware.END]
-        with patch.dict(firmware.PROFILES, {sha256(app).hexdigest(): firmware.XBOX}):
-            self.assertEqual(firmware.identify(app), firmware.XBOX)
+        with patch.dict(firmware.PROFILES, {sha256(app).hexdigest(): firmware.CUSTOM}):
+            self.assertEqual(firmware.identify(app), firmware.CUSTOM)
             self.assertIsNone(firmware.identify(app[:-1] + b"\x00"))
         with self.assertRaises(DeviceError):
             _ = firmware.identify(app[:-1])

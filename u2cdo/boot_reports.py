@@ -1,5 +1,7 @@
 """Unnumbered 64-byte controller bootloader reports"""
 
+from collections.abc import Iterator
+
 from . import DeviceError
 from .firmware import BASE, END, FLASH_SIZE, PAYLOAD_SIZE
 
@@ -38,11 +40,24 @@ def erase() -> bytes:
     return _report(ERASE, BASE, SIZE)
 
 
+def write_ranges(target: bytes) -> Iterator[tuple[int, int]]:
+    if len(target) != SIZE:
+        raise DeviceError("Invalid application size.")
+    # The bootloader expects the original payload length even for code in the last sector
+    for offset in range(0, PAYLOAD_SIZE, BLOCK):
+        yield offset, min(offset + BLOCK, PAYLOAD_SIZE)
+    for offset in range(PAYLOAD_SIZE, SIZE, BLOCK):
+        end = min(offset + BLOCK, SIZE)
+        if target[offset:end] != b"\xff" * (end - offset):
+            yield offset, end
+
+
 def write_block(offset: int, data: bytes) -> bytes:
+    start, end = (0, PAYLOAD_SIZE) if offset < PAYLOAD_SIZE else (PAYLOAD_SIZE, SIZE)
     if (
-        not 0 <= offset < PAYLOAD_SIZE
-        or offset % BLOCK
-        or len(data) != min(BLOCK, PAYLOAD_SIZE - offset)
+        not start <= offset < end
+        or (offset - start) % BLOCK
+        or len(data) != min(BLOCK, end - offset)
     ):
         raise DeviceError("Invalid application write block.")
     return _report(WRITE, BASE + offset, PAYLOAD_SIZE, data)

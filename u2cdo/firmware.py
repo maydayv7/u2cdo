@@ -1,5 +1,5 @@
 from hashlib import sha256
-from typing import Literal, TypedDict
+from typing import TypedDict
 
 from . import DeviceError
 
@@ -17,36 +17,20 @@ STOCK = "dfd443c77f831008aa453ee2c1c9cb6871c36f8947c548e61d4387fba0a9da70"
 # These cover the full application including the final sector's padding
 TARGETS = {
     "stock": "d9bc83eddb8b703affe4fcf4091fd7c5daa7909447f487289cffc6542f8ea836",
-    "xbox": "7b47ba47fd4be7bf3b508f5821d997ab2582a606c46a6e168a325decfa5421ff",
-    "xbox-rumble": "474b2d1d4bf8be66b8a59b8120a57a6595b6b58aa195d446a25b53e9ec4c1bee",
-    "xbox-timing": "bb2bdb196f6aea25b401cd9d33dfb24fd40fbf578e5fb6c0dcf7bd68da946950",
-    "xbox-rumble-timing": "aa63a987cdfb377c2ed8b6835aca73ed6265e6ff9ca689f7331b0d352c68ea45",
+    "custom": "4dd99b7e3e09f5f5fa2bb2680924e07c841588e4eccac35672012b988f237a0e",
 }
 
-# Recognize installed paddle builds without enabling them as USB targets
-PADDLE_HASHES = {
-    "paddles": "de3e6b386f2247b84e8b9064f9496d0de4e6ec0e280848f706e0a6d9d93cff03",
-    "paddles-rumble": "0a14bb6eb079aba27d40cfaa46268c618a2ce56ed172364e4816f16e410641be",
-}
-
-# Precision also installs the ring hooks, even at default brightness
-XBOX: tuple[Literal["bt_xbox"], Literal["bt_rumble"], Literal["ble_interval"]] = (
-    "bt_xbox",
-    "bt_rumble",
-    "ble_interval",
+FEATURES = (
+    "fixes",
+    "cpu_rest",
+    "stick_precision",
+    "battery_table",
+    "battery_alerts",
+    "ring_brightness",
+    "settings",
 )
-PRECISION = ("ring_normal", "stick_precision")
-PROFILES: dict[str, tuple[str, ...]] = {
-    PADDLE_HASHES["paddles"]: ("bt_elite", "independent_paddles"),
-    PADDLE_HASHES["paddles-rumble"]: ("bt_elite", "independent_paddles", "bounded_rumble"),
-    TARGETS["xbox"]: ("bt_xbox",),
-    TARGETS["xbox-rumble"]: ("bt_xbox", "bt_rumble"),
-    TARGETS["xbox-timing"]: ("bt_xbox", "ble_interval"),
-    TARGETS["xbox-rumble-timing"]: XBOX,
-    "d36215c19150841d0d31c7b1d3d97c91d349f61e152f75985cf2eb21ffc0a893": PRECISION
-    + ("ble_interval",),
-    "f3a44926b6aed9b3e4125c3a65ebb68bb27bdc9b74f3706bcc40456a9114ac3f": XBOX + PRECISION,
-}
+CUSTOM = ("bt_elite", "independent_paddles", "bt_rumble", *FEATURES)
+PROFILES: dict[str, tuple[str, ...]] = {TARGETS["custom"]: CUSTOM}
 
 
 class FirmwareInfo(TypedDict):
@@ -82,9 +66,7 @@ def describe(app: bytes, record: bytes) -> FirmwareInfo:
     elif not patches:
         profile = "stock 1.09"
     else:
-        known = TARGETS | PADDLE_HASHES
-        name = next((name for name, value in known.items() if value == digest), "modified")
-        profile = f"{name} 1.09"
+        profile = "custom 1.09"
     version = record[12]
     return {
         "profile": profile,

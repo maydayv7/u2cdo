@@ -7,6 +7,8 @@ static unsigned int lx, ly, rx, ry, lt, rt, raw;
 static unsigned char report[19];
 static int stage, status;
 
+unsigned int remap_buttons(unsigned int value) { return value; }
+
 unsigned int read_axis(unsigned int address) {
   switch (address) {
   case 0x8433ec:

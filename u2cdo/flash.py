@@ -34,22 +34,24 @@ def _command(channel: usb.Channel, packet: bytes, expected: bytes, timeout_ms: i
 
 
 def _program(channel: usb.Channel, target: bytes, progress: Progress, already_erased: bool) -> None:
+    digest = sha256(target).hexdigest()
+    extended = digest == TARGETS["custom"]
     if (
         len(target) != END - BASE
-        or target[PAYLOAD_SIZE:] != firmware.PADDING
-        or sha256(target).hexdigest() not in TARGETS.values()
+        or digest not in TARGETS.values()
+        or (not extended and target[PAYLOAD_SIZE:] != firmware.PADDING)
     ):
         raise DeviceError("Refusing an unrecognized application.")
     if not already_erased:
         progress("Erasing application", 0, 1)
         _command(channel, boot_reports.erase(), ERASED, 10_000)
         progress("Erasing application", 1, 1)
-    for offset in range(0, PAYLOAD_SIZE, boot_reports.BLOCK):
-        end = min(offset + boot_reports.BLOCK, PAYLOAD_SIZE)
+    total = len(target) if extended else PAYLOAD_SIZE
+    for offset, end in boot_reports.write_ranges(target):
         block = target[offset:end]
         _command(channel, boot_reports.write_block(offset, block), block, 1_000)
-        if end % 4096 < boot_reports.BLOCK or end == PAYLOAD_SIZE:
-            progress("Writing application", end, PAYLOAD_SIZE)
+        if end % 4096 < boot_reports.BLOCK or end == total:
+            progress("Writing application", end, total)
 
 
 def _confirm(
@@ -119,16 +121,13 @@ def flash(
     progress: Progress,
     *,
     original_sha256: str | None = None,
-    source_backup: Path | None = None,
     record: Path | None = None,
 ) -> dict[str, object]:
     if profile not in TARGETS:
         raise DeviceError("This profile is unavailable for USB flashing.")
     if record is not None and profile != "stock":
         raise DeviceError("Recovery can only restore stock firmware.")
-    prepared = recovery.reviewed(
-        current, original, profile, confirm_target, original_sha256, source_backup
-    )
+    prepared = recovery.reviewed(current, original, profile, confirm_target, original_sha256)
     prior = recovery.pending(record, prepared) if record is not None else None
     result: dict[str, object] = {
         "profile": profile,

@@ -1,5 +1,7 @@
 #include "input.h"
 
+unsigned int remap_buttons(unsigned int raw);
+
 #ifndef HOST_TEST
 static unsigned int read_axis(unsigned int address) {
   return *(const volatile unsigned short *)address;
@@ -37,6 +39,7 @@ int send_input(void) {
   // Read before onboard remapping so a paddle cannot also inject a face button
   unsigned int raw = read_buttons(0x84344c);
   unsigned char report[19];
+  raw = remap_buttons(raw);
 
   put_pair(report, 0xffff - read_axis(0x8433ec));
   put_pair(report + 2, read_axis(0x8433f6));

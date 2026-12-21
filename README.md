@@ -1,6 +1,6 @@
 # U2CDO
 
-A Windows and Linux CLI for 8BitDo Ultimate 2C Wireless diagnostics, backups and firmware patching.
+A Windows and Linux CLI for 8BitDo Ultimate 2C Wireless diagnostics and firmware patching.
 
 ## Run
 
@@ -17,6 +17,12 @@ To run from source on Windows, use `py -m pip install .` and `py -m u2cdo device
 | Command                                   | Purpose                                                                         |
 | ----------------------------------------- | ------------------------------------------------------------------------------- |
 | `devices`                                 | List candidate interfaces                                                       |
+| `patches`                                 | List the features in custom firmware                                            |
+| `settings list`                           | List USB settings and accepted values offline                                   |
+| `settings show`                           | Read saved settings over USB or from a verified backup with `--file FILE`       |
+| `settings set FIELD VALUE`                | Try a change over USB or add `--save` to save all current changes               |
+| `settings save`                           | Save all current changes                                                        |
+| `settings reset --confirm`                | Restore and save the default settings                                           |
 | `inspect`                                 | Identify the application and known patches over USB                             |
 | `backup create`                           | Compare two full USB reads and verify the saved backup                          |
 | `backup verify FILE`                      | Check a backup against the adjacent `SHA256SUMS` or an explicit `--sha256 HASH` |
@@ -24,13 +30,13 @@ To run from source on Windows, use `py -m pip install .` and `py -m u2cdo device
 | `backup verify FILE --against OTHER`      | Verify both files and compare bootloader and pairing-tolerant address markers   |
 | `inspect --file FILE`                     | Identify a full backup offline without checking the file checksum               |
 | `bootloader --check CURRENT`              | Compare a controller already in USB update mode with its current backup         |
-| `plan --current FILE --profile NAME`      | Preview a Bluetooth profile from a verified backup                              |
+| `plan --current FILE --profile NAME`      | Preview custom or stock firmware from a verified backup                         |
 | `restore --check ORIGINAL --current FILE` | Compare the original stock application with the current backup                  |
 | `preflight`                               | Rehearse an install and return to stock with verified backups                   |
 | `recover --check RECORD`                  | Verify recovery files or replay a saved simulation                              |
 | `flash --profile NAME`                    | Write a reviewed controller application over USB (experimental)                 |
 | `flash --recover RECORD`                  | Restore stock after an interrupted USB write (experimental)                     |
-| `paddles`                                 | Check separate L4 and R4 presses and releases over Bluetooth                     |
+| `paddles`                                 | Check separate L4 and R4 presses and releases over Bluetooth                    |
 | `battery`                                 | Read the connected Bluetooth controller's battery level                         |
 | `battery --watch`                         | Poll for low battery and charging changes until Ctrl+C                          |
 | `doctor`                                  | Check Bluetooth visibility and live input for eight seconds                     |
@@ -40,25 +46,28 @@ To run from source on Windows, use `py -m pip install .` and `py -m u2cdo device
 For USB reads, connect one running controller directly by data cable and unplug its receiver.
 Backups, recovery records and logs stay in `./store/` at the root of this checkout. Run installed commands from inside the checkout.
 
+## Firmware
+
+`stock` restores the original 1.09 application. `custom` builds from the same application using the patches in this checkout.
+
+| Feature         | Behavior                                                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Bluetooth input | Xbox Elite-style reports with separate L4 and R4 buttons and game rumble                                                              |
+| Connection      | Counts stick movement as activity, gives a lost link the full reconnect window and restarts Bluetooth on USB unplug in Bluetooth mode |
+| Updates         | Disables the Bluetooth firmware write handler                                                                                         |
+| Power           | Rests the CPU between Bluetooth events on battery and restarts the controller if the main loop stalls for about three seconds         |
+| Sticks          | Takes two scans and lowers the movement threshold from 20 to 14                                                                       |
+| Battery         | Estimates charge from a measured discharge curve, flashes the ring at 6% and adds vibration at 1%                                     |
+| Charging        | Signals the start and end of charging                                                                                                 |
+| Home ring       | Offers normal brightness, 25%, 5%, 1%, 0.1% and off over USB                                                                          |
+| Settings        | Adjusts sticks, triggers, button mappings, vibration, connection buzz and idle time over USB                                          |
+
 ## Offline comparison
 
 `plan` and `restore --check` only read backup files. Add `--diff` to see changed addresses and lengths.
 
-| Profile              | Bluetooth input  | Rumble | Timing request                |
-| -------------------- | ---------------- | ------ | ----------------------------- |
-| `stock`              | Generic HID      | Stock  | Stock                         |
-| `xbox`               | Xbox             | Off    | Stock                         |
-| `xbox-rumble`        | Xbox             | On     | Stock                         |
-| `xbox-timing`        | Xbox             | Off    | 12.5 ms, peripheral latency 0 |
-| `xbox-rumble-timing` | Xbox             | On     | 12.5 ms, peripheral latency 0 |
-| `paddles`            | Elite BLE, L4/R4 | Off    | Stock                         |
-| `paddles-rumble`     | Elite BLE, L4/R4 | Capped | Stock                         |
-
-The CLI recognizes both paddle profiles in backups and can restore stock from either one. Installing a paddle profile is limited to simulation.
-
 Keep each backup with its own `SHA256SUMS`. Backups contain pairing keys and calibration data.
 By default, `plan` rebuilds from the verified stock 1.09 payload in bank B. Use `--original FILE` to supply an original backup instead.
-Xbox profiles reuse components from the current application or a separate `--source-backup FILE` from the same controller.
 The restore check always requires the original backup. If its checksum file is missing, supply an independent `--original-sha256 HASH`.
 
 ## Simulate an update
@@ -66,8 +75,8 @@ The restore check always requires the original backup. If its checksum file is m
 Add `--simulate` to `plan` or `restore --check` to rehearse an update in memory.
 
 ```sh
-python -m u2cdo plan --current CURRENT.bin --profile paddles --simulate
-python -m u2cdo plan --current CURRENT.bin --profile paddles-rumble --simulate after:write:10
+python -m u2cdo plan --current CURRENT.bin --profile custom --simulate
+python -m u2cdo plan --current CURRENT.bin --profile custom --simulate after:write:10
 python -m u2cdo restore --check ORIGINAL.bin --current CURRENT.bin --simulate
 ```
 
@@ -78,13 +87,13 @@ To rehearse an install and return to stock, substitute the plan's full `target_a
 Check `simulation` for the install and `stock_restore` for the return to stock. Both run in memory.
 
 ```sh
-python -m u2cdo preflight --current CURRENT.bin --original ORIGINAL.bin --profile paddles --confirm-target HASH
+python -m u2cdo preflight --current CURRENT.bin --original ORIGINAL.bin --profile custom --confirm-target HASH
 ```
 
 To test recovery across CLI runs, add `--interrupt` and use the printed `recovery_record` path for `RECORD`. Supply the same backups for both commands.
 
 ```sh
-python -m u2cdo preflight --current CURRENT.bin --original ORIGINAL.bin --profile paddles --confirm-target HASH --interrupt after:write:10
+python -m u2cdo preflight --current CURRENT.bin --original ORIGINAL.bin --profile custom --confirm-target HASH --interrupt after:write:10
 python -m u2cdo recover --check RECORD --current CURRENT.bin --original ORIGINAL.bin
 ```
 
@@ -106,7 +115,7 @@ With the controller off, hold LB and RB while connecting USB to enter update mod
 python -m u2cdo bootloader --check CURRENT.bin
 ```
 
-Only `flash` writes to the device. For a stock restore, replace `STOCK_HASH` with the full `target_app_sha256` from the restore check. Review the range and type the requested phrase in the terminal.
+Only `flash` writes firmware. For a stock restore, replace `STOCK_HASH` with the full `target_app_sha256` from the restore check.
 
 ```sh
 python -m u2cdo flash --profile stock --current CURRENT.bin --original ORIGINAL.bin --confirm-target STOCK_HASH
@@ -114,7 +123,7 @@ python -m u2cdo flash --profile stock --current CURRENT.bin --original ORIGINAL.
 
 The writer checks all 512 KiB before and after confirmation, erases and checks only the application area (`0x6000` through `0x18fff`), then programs it. It verifies all 512 KiB before requesting a restart. Check normal startup and run `inspect` afterward. An unchanged application stays in update mode without erasing or restarting.
 
-For an Xbox profile supported by `flash`, use a fresh backup and review `plan --profile NAME` first. Use that profile and its hash for `flash`, with the same `--source-backup` if needed.
+To install `custom`, use a fresh backup, review `plan --profile custom` and run the preflight above. Use `--profile custom` and its full target hash for `flash`. Changing the Bluetooth identity may require pairing again.
 
 Before erasing, the CLI verifies private copies of both backups and two recovery records in `store/recovery/`. Keep the whole folder together. If a write stops before verification, leave the controller in update mode. Use the printed `flash.record` path for `RECORD`. If that file is missing or damaged, use `flash.spare` in the same folder.
 
@@ -125,13 +134,33 @@ python -m u2cdo recover --check RECORD
 python -m u2cdo flash --recover RECORD --confirm-target STOCK_HASH
 ```
 
-For older records or missing backup copies, pass `--current CURRENT.bin --original ORIGINAL.bin` to both commands using the exact pre-write backups.
+For missing backup copies, pass `--current CURRENT.bin --original ORIGINAL.bin` to both commands using the exact pre-write backups.
 
 If verification succeeded but restart was unconfirmed, check normal startup before doing anything else. Do not repeat the flash.
 
+## USB settings
+
+Connect a running controller with `custom` firmware by USB data cable. Leave the receiver unplugged.
+Use `settings list` to see the accepted values. Changes apply in memory until power off. `settings show` reads saved values.
+
+```sh
+python -m u2cdo settings set vibration 75
+python -m u2cdo settings set rumble-ms 500
+python -m u2cdo settings set ring 5
+python -m u2cdo settings save
+python -m u2cdo settings show
+```
+
+- `vibration` scales both game motors from 0 to 100%. The default is 100%.
+- `rumble-ms` limits each Bluetooth request to 10–2550 ms in 10 ms steps. The default is 2550 ms. Games can send repeated requests to keep the motors running.
+- `invert` uses a bit mask. Add 1 for left X, 2 for left Y, 4 for right X and 8 for right Y.
+- `remap-a b` makes A send B. Use `none` to disable a button. L4 and R4 stay independent.
+
+`settings save`, `settings set FIELD VALUE --save` and `settings reset --confirm` write controller configuration. Keep USB connected during a save.
+
 ## Paddle input
 
-With a paddle profile connected over Bluetooth, run `paddles` and follow the prompts. Unplug the USB cable and receiver first. The test checks L4, R4, both together and their release. Use `--duration 60` for a longer test.
+With `custom` firmware connected over Bluetooth, run `paddles` and follow the prompts. Unplug the USB cable and receiver first. The test checks L4, R4, both together and their release. Use `--duration 60` for a longer test.
 
 This checks the HID reports visible to the OS. Check bindings separately in Steam Input or your game. Stock firmware does not send these reports.
 
@@ -173,18 +202,17 @@ For local builds, `nix develop -c make -C firmware check` writes binaries, ELF f
 Both commands run the C tests on the host, decode the report map and check the linked bytes without a controller or backup.
 They also compare the build with the components in `u2cdo/_tc32.py`. Run `make -C firmware bundle` in the dev shell to refresh that file after reviewing the new checksums in `firmware/outputs.sha256`.
 
-The experimental input packer reads the physical buttons before onboard remapping.
-It sends L4 and R4 independently in a 19-byte Bluetooth payload. The host adds report ID 1.
+The controller code lives in `firmware/controller/`. The input packer reads the physical buttons before onboard mapping and applies the custom button remaps.
+The rumble handler translates percentage magnitudes to the full motor range and passes the game duration to the settings code.
 
-`ignore_output` reproduces the four bytes used by the input-only Xbox profiles.
-`bounded_rumble` is an offline experiment. It caps each motor at 100 out of 255 and each request at 250 ms.
-Repeated requests can extend vibration. The CLI cannot flash this experiment.
+## License
+
+U2CDO is licensed under the [GNU General Public License](LICENSE), version 3 or later, and comes without warranty.
 
 ## Credits
 
-- [U2C Firmware Toolkit](https://github.com/arithon-f/8bitdo-ultimate-2c-toolkit) by Carlos Browne F. and contributors for firmware patches, Linux support and recovery tools
+- [U2C Firmware Toolkit](https://github.com/arithon-f/8bitdo-ultimate-2c-toolkit/tree/v1.3.1/firmware-src) by Carlos Browne F. and contributors for the controller code, Linux support and recovery tools.
 - [juliazero’s toolkit fork](https://github.com/juliazero/8bitdo-ultimate-2c-toolkit) for Windows USB support and simulation
-- [Pad8Lab](https://github.com/JehuAlv/Pad8Lab) by JehuAlv and contributors for Xbox-compatible Bluetooth input and rumble on Windows
 - [8BitDo 2C reverse engineering](https://github.com/jgus-org/8bitdo-2c-re-flake) by Joshua Gustafson for the flash layout and USB protocols
 - [TC32 toolchain](https://github.com/flyskywhy/tc32/tree/8ec375bb95ef63b6d0a4b18008913c03e7928710) mirrored by flyskywhy for the Linux compiler and binutils
 - [xpadneo](https://github.com/atar-axis/xpadneo) and [SDL](https://github.com/libsdl-org/SDL) for input and paddle mapping references

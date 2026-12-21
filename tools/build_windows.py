@@ -61,6 +61,15 @@ def build() -> None:
         for module in (ROOT / "u2cdo").glob("*.py"):
             _ = shutil.copy(module, runtime / "u2cdo")
         _ = shutil.copy(ROOT / "README.md", tmp)
+        _ = shutil.copy(ROOT / "LICENSE", tmp)
+        for source in sorted((ROOT / "firmware").rglob("*")):
+            if source.is_file() and (
+                source.suffix in (".c", ".h", ".s", ".ld", ".py", ".sha256")
+                or source.name == "Makefile"
+            ):
+                destination = Path(tmp) / source.relative_to(ROOT)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                _ = shutil.copy(source, destination)
         _ = (Path(tmp) / "u2cdo.cmd").write_bytes(
             b'@echo off\r\n"%~dp0runtime\\python.exe" -B -m u2cdo %*\r\n'
         )

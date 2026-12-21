@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import cast, final
 
 from .battery import Level, Reading, percentage
-from .devices import BT, USB, XBOX_BLUETOOTH
+from .devices import BT, ELITE, USB
 
 EVENT = struct.Struct("@llHHi")
 INPUT_ROOT = Path("/sys/class/input")
@@ -161,16 +161,14 @@ def gamepads(root: Path = INPUT_ROOT) -> Iterator[tuple[str, Path, str, str]]:
         dev = node / "device"
         try:
             ids = tuple(int((dev / "id" / key).read_text(), 16) for key in ("vendor", "product"))
-            if ids not in (BT, USB, *XBOX_BLUETOOTH):
+            if ids not in (BT, USB, ELITE):
                 continue
             # The keyboard and mouse interfaces lack the stick axes
             axes = int((dev / "capabilities/abs").read_text().split()[-1], 16)
             if axes & 3 != 3:
                 continue
             bus = int((dev / "id/bustype").read_text(), 16)
-            if ids in XBOX_BLUETOOTH and (
-                bus != 5 or (dev / "name").read_text().startswith("Xbox ")
-            ):
+            if ids == ELITE and (bus != 5 or (dev / "name").read_text().startswith("Xbox ")):
                 continue
             driver = (dev / "device/driver").resolve().name
             if driver not in ("xpad", "hid-generic", "microsoft", "xpadneo", "hid-microsoft"):

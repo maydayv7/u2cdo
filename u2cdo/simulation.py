@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import Literal, final
 
-from . import DeviceError, firmware, patches
+from . import DeviceError, boot_reports, firmware
 from .backup import validate_for_plan
 from .boot_reports import BLOCK, SECTOR, SECTORS, SIZE
 from .boot_sim import VirtualBootloader, replay
@@ -19,13 +19,13 @@ class Step:
     end: int
 
 
-def _steps() -> tuple[Step, ...]:
+def _steps(target: bytes = firmware.ERASED) -> tuple[Step, ...]:
     # One erase request can lose power partway through its 19 sectors
     steps = [
         Step("erase", i + 1, pos, pos + SECTOR) for i, pos in enumerate(range(0, SIZE, SECTOR))
     ]
-    for i, pos in enumerate(range(0, PAYLOAD_SIZE, BLOCK)):
-        steps.append(Step("write", i + 1, pos, min(pos + BLOCK, PAYLOAD_SIZE)))
+    for i, (pos, end) in enumerate(boot_reports.write_ranges(target)):
+        steps.append(Step("write", i + 1, pos, end))
     for i, pos in enumerate(range(0, SIZE, BLOCK)):
         steps.append(Step("verify", i + 1, pos, min(pos + BLOCK, SIZE)))
     steps.append(Step("restart", 1, 0, 0))
@@ -36,12 +36,13 @@ STEPS = _steps()
 _INDEX = {f"{step.phase}:{step.number}": i for i, step in enumerate(STEPS)}
 
 
-def interruption(value: str) -> tuple[int, bool] | None:
+def interruption(value: str, steps: tuple[Step, ...] = STEPS) -> tuple[int, bool] | None:
     if value == "complete":
         return None
     side, _, name = value.partition(":")
-    if side in ("before", "after") and name in _INDEX:
-        return _INDEX[name], side == "after"
+    index = _INDEX if steps is STEPS else {f"{s.phase}:{s.number}": i for i, s in enumerate(steps)}
+    if side in ("before", "after") and name in index:
+        return index[name], side == "after"
     raise DeviceError("Use --simulate alone or specify an interruption such as after:write:10.")
 
 
@@ -50,6 +51,7 @@ class Checkpoint:
     backup_hash: bytes
     interrupted_hash: bytes
     completed: int
+    total: int = len(STEPS)
 
 
 @final
@@ -60,6 +62,7 @@ class Simulator:
         self.identity = identity
         self.memory = bytearray(snapshot)
         self.completed = 0
+        self.steps = STEPS
         self.restarted = False
 
     def check_protected(self, saved: bytes) -> None:
@@ -77,8 +80,8 @@ class Simulator:
 
     def _apply(self, saved: bytes, target: bytes, stop: tuple[int, bool] | None) -> bool:
         app = memoryview(self.memory)[BASE:END]
-        for index in range(self.completed, len(STEPS)):
-            step = STEPS[index]
+        for index in range(self.completed, len(self.steps)):
+            step = self.steps[index]
             if stop == (index, False):
                 return False
             start, end = step.offset, step.end
@@ -101,24 +104,18 @@ class Simulator:
                 return False
         return True
 
-    def install(
-        self, saved: bytes, target: bytes, cut: str = "complete", *, stock: bytes | None = None
-    ) -> Checkpoint | None:
-        stop = interruption(cut)
+    def install(self, saved: bytes, target: bytes, cut: str = "complete") -> Checkpoint | None:
+        if len(target) != SIZE:
+            raise DeviceError("Invalid simulated target application.")
+        if target[PAYLOAD_SIZE:] != PADDING:
+            self.steps = _steps(target)
+        stop = interruption(cut, self.steps)
         self.check_protected(saved)
         if self.completed or bytes(self.memory) != saved:
             raise DeviceError("Simulated controller changed after planning.")
         validate_for_plan(saved)
-        if len(target) != SIZE or target[PAYLOAD_SIZE:] != PADDING:
-            raise DeviceError("Invalid simulated target application.")
-        # Experiments must match a fresh rebuild from verified stock
-        if sha256(target).hexdigest() not in TARGETS.values() and (
-            stock is None
-            or not any(
-                target == patches.build_paddles(stock, profile)
-                for profile in firmware.PADDLE_HASHES
-            )
-        ):
+        digest = sha256(target).hexdigest()
+        if digest not in TARGETS.values():
             raise DeviceError("Invalid simulated target application.")
         if saved[BASE:END] == target:
             if stop is not None:
@@ -127,13 +124,19 @@ class Simulator:
         finished = self._apply(saved, target, stop)
         self.check_protected(saved)
         if not finished:
-            return Checkpoint(sha256(saved).digest(), sha256(self.memory).digest(), self.completed)
+            return Checkpoint(
+                sha256(saved).digest(),
+                sha256(self.memory).digest(),
+                self.completed,
+                len(self.steps),
+            )
         return None
 
     def recover(self, saved: bytes, stock: bytes, checkpoint: Checkpoint) -> None:
         self.check_protected(saved)
         validate_for_plan(saved)
-        if self.completed or not 0 < checkpoint.completed < len(STEPS):
+        maximum = len(STEPS) + (len(PADDING) + BLOCK - 1) // BLOCK
+        if self.completed or not (0 < checkpoint.completed < checkpoint.total <= maximum):
             raise DeviceError("No interrupted application to recover.")
         if (
             sha256(saved).digest() != checkpoint.backup_hash
@@ -151,7 +154,7 @@ class Simulator:
 
 def _check_replay(before: bytes, target: bytes, sim: Simulator) -> VirtualBootloader:
     device = replay(before[BASE:END], target, sim.completed)
-    steps = STEPS[SECTORS if device.already_erased else 0 : sim.completed]
+    steps = sim.steps[SECTORS if device.already_erased else 0 : sim.completed]
     if (
         device.app != sim.memory[BASE:END]
         or device.restarted != sim.restarted
@@ -165,10 +168,10 @@ def _check_replay(before: bytes, target: bytes, sim: Simulator) -> VirtualBootlo
 
 
 def simulate(
-    saved: bytes, target: bytes, cut: str, *, stock: bytes | None = None
+    saved: bytes, target: bytes, cut: str
 ) -> tuple[Simulator, Checkpoint | None, VirtualBootloader]:
     sim = Simulator(saved)
-    checkpoint = sim.install(saved, target, cut, stock=stock)
+    checkpoint = sim.install(saved, target, cut)
     return sim, checkpoint, _check_replay(saved, target, sim)
 
 
@@ -190,7 +193,7 @@ def _summary(sim: Simulator, device: VirtualBootloader) -> dict[str, object]:
         "recovery_erase_sectors": 0,
         "blank_checked_bytes": device.blank_checked,
         "erase_sectors": device.erased,
-        "write_blocks": sum(s.phase == "write" for s in STEPS[: sim.completed]),
+        "write_blocks": sum(s.phase == "write" for s in sim.steps[: sim.completed]),
         "verified_bytes": device.verified,
         "restart_sent": sim.restarted,
         "protected_memory_unchanged": True,
@@ -199,7 +202,7 @@ def _summary(sim: Simulator, device: VirtualBootloader) -> dict[str, object]:
 
 
 def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, object]:
-    sim, checkpoint, device = simulate(saved, target, cut, stock=stock)
+    sim, checkpoint, device = simulate(saved, target, cut)
     report = _summary(sim, device)
     if checkpoint is not None:
         report["outcome"] = "interrupted"
@@ -218,7 +221,7 @@ def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, o
 def round_trip(
     saved: bytes, target: bytes, stock: bytes
 ) -> tuple[dict[str, object], dict[str, object]]:
-    installed, _, update = simulate(saved, target, "complete", stock=stock)
+    installed, _, update = simulate(saved, target, "complete")
     restored, _, restore = simulate(bytes(installed.memory), stock, "complete")
     if bytes(restored.memory) != saved[:BASE] + stock + saved[END:]:
         raise DeviceError("Simulated stock restore differs from the expected controller memory.")

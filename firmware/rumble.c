@@ -1,12 +1,11 @@
 #include "output.h"
 
-enum { max_strength = 100, max_ticks = 25 };
-
-static unsigned int strength(unsigned int value) {
-  return value > max_strength ? max_strength : value;
+__attribute__((noinline)) static unsigned int strength(unsigned int value) {
+  // Xbox magnitudes are percentages and the motor setter takes a byte
+  return value >= 100 ? 255 : (value * 255 + 50) / 100;
 }
 
-int bounded_rumble(const unsigned char *packet) {
+int rumble(const unsigned char *packet) {
   // Expect a three-byte ATT write header and an eight-byte report
   if (!packet || packet[2] != 11 || packet[3] != 0)
     return 0;
@@ -22,8 +21,8 @@ int bounded_rumble(const unsigned char *packet) {
 
   // A zero hold can leave the previous effect running
   if (!ticks || !(strong | weak))
-    motor_set(0, 0, 1);
+    game_motor(0, 0, 1);
   else
-    motor_set(strong, weak, ticks > max_ticks ? max_ticks : ticks);
+    game_motor(strong, weak, ticks);
   return 0;
 }

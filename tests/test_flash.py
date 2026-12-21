@@ -77,6 +77,8 @@ class Controller:
                 self.memory[address : address + size] = self.engine.app[start : start + size]
                 if self.fault == "bad-block":
                     self.memory[address] ^= 1
+                if self.fault == "tail-timeout" and address == 0x18400:
+                    self.reply = b""
                 if self.writes == 10:
                     if self.fault == "timeout":
                         self.reply = b""
@@ -90,7 +92,7 @@ class Controller:
                         bad = bytearray(ack)
                         bad[2 if self.fault == "status" else 14] ^= 1
                         self.reply = bytes(bad)
-                if self.engine.written == fw.PAYLOAD_SIZE:
+                if address + size == fw.END:
                     if self.fault == "padding":
                         self.memory[fw.END - 1] ^= 1
                     elif self.fault == "protected":
@@ -116,7 +118,7 @@ class FlashTests(PlanFixture):
     def invoke(
         self,
         controller: Controller,
-        profile: str = "xbox",
+        profile: str = "custom",
         *,
         record: Path | None = None,
         confirm: str | None = None,
@@ -124,11 +126,12 @@ class FlashTests(PlanFixture):
         tty: bool = True,
         scans: list[list[Device]] | None = None,
         use_copies: bool = False,
+        installed: str = "initial",
     ) -> tuple[int, str, str]:
         backups: list[str] = []
         if not use_copies:
             original = self.save(snapshot("stock"), "original")
-            current = self.save(snapshot())
+            current = self.save(snapshot(installed))
             backups = ["--current", str(current), "--original", str(original)]
         mode = ["--recover", str(record)] if record else ["--profile", profile]
         phrase = "RECOVER stock" if record else f"FLASH {profile}"
@@ -169,21 +172,36 @@ class FlashTests(PlanFixture):
 
     def test_install_and_stock_restore_both_hosts(self):
         for windows in (False, True):
-            for profile in ("stock", "xbox"):
+            for profile in ("stock", "custom"):
                 device = Controller(snapshot(), windows=windows)
                 code, output, error = self.invoke(device, profile)
                 self.assertEqual(code, 0, error)
                 self.assertEqual(cast(dict[str, object], json.loads(output))["outcome"], "verified")
-                self.assertEqual((device.erases, device.writes, device.restarts), (1, 1626, 1))
+                self.assertEqual(
+                    (device.erases, device.writes, device.restarts),
+                    (1, 1626 if profile == "stock" else 1692, 1),
+                )
+                self.assertEqual(device.verified, fw.FLASH_SIZE)
                 self.assertEqual(bytes(device.memory), snapshot(profile))
                 device.close.assert_called_once()
                 if windows:
                     device.open_path.assert_called_once_with(BOOT.path)
         self.assertEqual(len(list(self.root.glob("recovery/*/flash.verified"))), 4)
 
+    def test_lost_first_extension_reply_stops_and_recovers_stock(self):
+        device = Controller(snapshot(), fault="tail-timeout")
+        code, _, error = self.invoke(device, "custom")
+        self.assertEqual(code, 1)
+        self.assertIn("0x18400", error)
+        self.assertEqual((device.writes, device.restarts), (1627, 0))
+        fresh = Controller(bytes(device.memory), windows=True)
+        code, _, error = self.invoke(fresh, "stock", record=self.record(), use_copies=True)
+        self.assertEqual(code, 0, error)
+        self.assertEqual(bytes(fresh.memory), snapshot("stock"))
+
     def test_unchanged_skips_erase_restart_and_record(self):
-        device = Controller(snapshot())
-        code, out, _ = self.invoke(device, "xbox-rumble-timing", tty=False)
+        device = Controller(snapshot("custom"))
+        code, out, _ = self.invoke(device, "custom", installed="custom", tty=False)
         self.assertEqual(code, 0)
         self.assertEqual(cast(dict[str, object], json.loads(out))["outcome"], "unchanged")
         self.assertEqual((device.erases, device.writes, device.restarts), (0, 0, 0))
@@ -237,7 +255,7 @@ class FlashTests(PlanFixture):
             self.assertEqual(main(["recover", "--check", str(spare)]), 0)
             connect.assert_not_called()
         result = cast(dict[str, object], json.loads(output.getvalue()))
-        self.assertEqual(result["profile"], "xbox")
+        self.assertEqual(result["profile"], "custom")
         self.assertEqual(result["stock_app_sha256"], fw.TARGETS["stock"])
         self.assertFalse(result["hardware_checked"])
         self.assertNotIn("unit01", output.getvalue())
@@ -333,7 +351,7 @@ class FlashTests(PlanFixture):
                 expected = (
                     0
                     if fault == "erase-timeout"
-                    else 1626
+                    else 1692
                     if fault in ("padding", "protected")
                     else 10
                 )
@@ -369,7 +387,7 @@ class FlashTests(PlanFixture):
         self.assertEqual(self.invoke(initial)[0], 1)
         record = self.record()
         saved = record.read_bytes()
-        different = Controller(snapshot("xbox-rumble"))
+        different = Controller(snapshot("other"))
         self.assertEqual(self.invoke(different, "stock", record=record)[0], 1)
         self.assertEqual(different.erases, 0)
         failed = Controller(bytes(initial.memory), fault="erase-timeout")
@@ -405,8 +423,8 @@ class FlashTests(PlanFixture):
             _ = recovery.preflight(
                 self.save(snapshot()),
                 self.save(snapshot("stock"), "original"),
-                "xbox",
-                fw.TARGETS["xbox"],
+                "custom",
+                fw.TARGETS["custom"],
                 interrupt="after:write:1",
             )
         simulated = next(self.root.glob("recovery/*/simulation.record"))

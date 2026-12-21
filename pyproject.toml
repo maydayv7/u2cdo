@@ -2,6 +2,7 @@
 name = "u2cdo"
 version = "0.1.0"
 description = "8BitDo Ultimate 2C Wireless Firmware Patcher"
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
   "hidapi>=0.14.0; sys_platform == 'win32'",

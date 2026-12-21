@@ -217,7 +217,7 @@ class DiscoveryTests(unittest.TestCase):
             enumerate=Mock(
                 side_effect=[
                     [row(1), row(0xFF7A), row(0xFF7A, b"BTHLE-private"), row(1, b"BTHLE", 0x301B)],
-                    [dict(row(1, b"BTHLE", 0x0B13, 0x045E), manufacturer_string="Microsoft")],
+                    [dict(row(1, b"BTHLE", 0x0B22, 0x045E), manufacturer_string="Microsoft")],
                 ]
             )
         )

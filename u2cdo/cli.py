@@ -4,10 +4,10 @@ import sys
 from pathlib import Path
 from typing import cast
 
-from . import DeviceError, backup, bootloader, linux, plan, recovery, usb, windows
+from . import DeviceError, backup, bootloader, linux, plan, recovery, settings, usb, windows
 from .battery import battery
 from .devices import devices
-from .firmware import TARGETS, snapshot_info
+from .firmware import CUSTOM, TARGETS, snapshot_info
 from .flash import flash
 from .monitor import SCENARIOS, doctor, monitor
 from .paddles import check_paddles
@@ -32,12 +32,14 @@ class Options(argparse.Namespace):
     last: int | None = None
     current: Path | None = None
     original: Path | None = None
-    source_backup: Path | None = None
     profile: str = ""
     confirm_target: str = ""
     interrupt: str | None = None
     diff: bool = False
     simulate: str | None = None
+    field: str = ""
+    value: str = ""
+    save: bool = False
 
 
 def parser() -> argparse.ArgumentParser:
@@ -45,6 +47,21 @@ def parser() -> argparse.ArgumentParser:
         prog="u2cdo", description="8BitDo Ultimate 2C Wireless diagnostics and firmware updates"
     )
     sub = cli.add_subparsers(dest="command", required=True)
+    _ = sub.add_parser("patches", help="list the custom firmware features")
+    controls = sub.add_parser("settings", help="adjust custom firmware settings over USB")
+    config = controls.add_subparsers(dest="operation", required=True)
+    _ = config.add_parser("list", help="list supported settings offline")
+    show = config.add_parser(
+        "show", allow_abbrev=False, help="read saved settings or a verified backup"
+    )
+    _ = show.add_argument("--file", type=Path)
+    adjust = config.add_parser("set", allow_abbrev=False, help="try a live change until power off")
+    _ = adjust.add_argument("field", choices=settings.OPTIONS)
+    _ = adjust.add_argument("value")
+    _ = adjust.add_argument("--save", action="store_true", help="persist all live changes")
+    _ = config.add_parser("save", help="persist all live changes")
+    reset = config.add_parser("reset", allow_abbrev=False, help="restore and save defaults")
+    _ = reset.add_argument("--confirm", action="store_true", required=True)
     _ = sub.add_parser("devices", help="list candidate interfaces without probing firmware")
     inspect = sub.add_parser(
         "inspect", help="identify the installed application or inspect a backup"
@@ -82,17 +99,16 @@ def parser() -> argparse.ArgumentParser:
         metavar="BACKUP",
         help="compare unit markers with another verified backup",
     )
-    preview = sub.add_parser("plan", allow_abbrev=False, help="compare a Bluetooth profile offline")
+    preview = sub.add_parser(
+        "plan", allow_abbrev=False, help="compare custom or stock firmware offline"
+    )
     _ = preview.add_argument(
         "--profile",
-        choices=plan.PLAN_PROFILES,
+        choices=TARGETS,
         required=True,
-        help="paddles and paddles-rumble are offline only",
+        help="custom firmware or a stock 1.09 restore",
     )
     _ = preview.add_argument("--original", type=Path, help="stock backup instead of bank B")
-    _ = preview.add_argument(
-        "--source-backup", type=Path, help="separate Xbox backup for patch data"
-    )
     restore = sub.add_parser(
         "restore", allow_abbrev=False, help="check a stock restore offline without writing"
     )
@@ -109,7 +125,7 @@ def parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         help="rehearse an install and return to stock offline",
     )
-    _ = preflight.add_argument("--profile", choices=plan.PLAN_PROFILES, required=True)
+    _ = preflight.add_argument("--profile", choices=TARGETS, required=True)
     _ = preflight.add_argument(
         "--confirm-target",
         required=True,
@@ -149,9 +165,6 @@ def parser() -> argparse.ArgumentParser:
             type=Path,
             required=command is preflight,
             help="original stock 1.09 backup",
-        )
-        _ = command.add_argument(
-            "--source-backup", type=Path, help="separate Xbox backup for patch data"
         )
     for command in (preview, restore, preflight, recover, live):
         _ = command.add_argument(
@@ -240,6 +253,10 @@ def progress(label: str, done: int, total: int) -> None:
 
 
 def run(args: Options) -> object:
+    if args.command == "settings":
+        if args.operation == "list":
+            return settings.options()
+        return settings.run(args.operation, args.field, args.value, args.save, args.file)
     if args.command == "paddles":
         if args.duration is None or args.duration < 1:
             raise DeviceError("Duration must be a positive number of seconds.")
@@ -249,6 +266,8 @@ def run(args: Options) -> object:
             raise DeviceError("Battery reporting is supported on Windows and Linux.")
         read = windows.read_battery if sys.platform == "win32" else linux.read_battery
         return battery(read, watch=args.watch, low=args.low, interval=args.interval)
+    if args.command == "patches":
+        return {"profile": "custom", "patches": CUSTOM}
     if args.command == "devices":
         return [d.public() for d in devices()]
     if args.command == "bootloader":
@@ -265,7 +284,6 @@ def run(args: Options) -> object:
             "stock" if args.command == "restore" else args.profile,
             original=args.original,
             original_sha256=args.sha256,
-            source_backup=args.source_backup,
             diff=args.diff,
             simulate=args.simulate,
         )
@@ -290,7 +308,6 @@ def run(args: Options) -> object:
                 args.confirm_target,
                 progress,
                 original_sha256=args.sha256,
-                source_backup=args.source_backup,
                 record=args.file,
             )
         if args.command == "preflight":
@@ -300,7 +317,6 @@ def run(args: Options) -> object:
                 args.profile,
                 args.confirm_target,
                 original_sha256=args.sha256,
-                source_backup=args.source_backup,
                 interrupt=args.interrupt,
             )
         if args.file is None:
@@ -310,7 +326,6 @@ def run(args: Options) -> object:
             current,
             original,
             original_sha256=args.sha256,
-            source_backup=args.source_backup,
         )
     if args.command == "report":
         return report(args.logs or [], args.last)
