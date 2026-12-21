@@ -49,7 +49,7 @@ class SimulationTests(unittest.TestCase):
         self.assertEqual(bytes(device.memory), UPDATED)
         self.assertTrue(device.restarted)
         report = rehearse(SAVED, TARGET, STOCK, "complete")
-        self.assertEqual(report["bootloader_requests"], 3320)
+        self.assertEqual(report["bootloader_requests"], 5012)
         self.assertEqual(report["recovery_requests"], 0)
         self.assertEqual(report["erase_sectors"], 19)
         self.assertEqual(report["write_blocks"], 1626)
@@ -110,7 +110,7 @@ class SimulationTests(unittest.TestCase):
 
     def test_restart_acknowledgement_loss_never_retries(self):
         result = rehearse(SAVED, TARGET, STOCK, "after:restart:1")
-        self.assertEqual(result["bootloader_requests"], 3320)
+        self.assertEqual(result["bootloader_requests"], 5012)
         self.assertEqual(result["recovery_requests"], 0)
         self.assertTrue(result["restart_sent"])
         self.assertEqual(result["recovery"], "restart-unconfirmed")
@@ -128,20 +128,22 @@ class SimulationTests(unittest.TestCase):
         self.assertFalse(fresh.restarted)
 
         result = rehearse(SAVED, STOCK, STOCK, "before:restart:1")
-        self.assertEqual(result["bootloader_requests"], 3319)
+        self.assertEqual(result["bootloader_requests"], 5011)
         self.assertEqual(result["recovery_requests"], 0)
 
     def test_partial_erase_and_write_replay_from_interrupted_state(self):
-        for cut, count in (
-            ("before:erase:1", 0),
-            ("after:erase:7", 1),
-            ("after:erase:19", 1),
-            ("after:write:10", 11),
-            ("before:verify:1692", 3318),
+        for cut, count, recovery, erases in (
+            ("before:erase:1", 0, 0, 0),
+            ("after:erase:7", 1, 5012, 19),
+            ("after:erase:19", 1, 3319, 0),
+            ("before:write:1", 1, 3319, 0),
+            ("after:write:10", 1703, 5012, 19),
+            ("before:verify:1692", 5010, 5012, 19),
         ):
             report = rehearse(SAVED, TARGET, STOCK, cut)
             self.assertEqual(report["bootloader_requests"], count, cut)
-            self.assertEqual(report["recovery_requests"], 3320 if count else 0, cut)
+            self.assertEqual(report["recovery_requests"], recovery, cut)
+            self.assertEqual(report["recovery_erase_sectors"], erases, cut)
 
     def test_replay_disagreement_blocks_recovery(self):
         device = replay(INITIAL, TARGET, 20)

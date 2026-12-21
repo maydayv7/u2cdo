@@ -6,7 +6,7 @@ from typing import Literal, final
 
 from . import DeviceError, firmware, patches
 from .backup import validate_for_plan
-from .boot_reports import BLOCK, SECTOR, SIZE
+from .boot_reports import BLOCK, SECTOR, SECTORS, SIZE
 from .boot_sim import VirtualBootloader, replay
 from .firmware import BASE, CONTROLLER_ID, END, FLASH_SIZE, PADDING, PAYLOAD_SIZE, TARGETS
 
@@ -77,7 +77,8 @@ class Simulator:
 
     def _apply(self, saved: bytes, target: bytes, stop: tuple[int, bool] | None) -> bool:
         app = memoryview(self.memory)[BASE:END]
-        for index, step in enumerate(STEPS):
+        for index in range(self.completed, len(STEPS)):
+            step = STEPS[index]
             if stop == (index, False):
                 return False
             start, end = step.offset, step.end
@@ -142,17 +143,20 @@ class Simulator:
         if firmware.identify(stock) != () or sha256(stock).hexdigest() != TARGETS["stock"]:
             raise DeviceError("Recovery requires verified stock 1.09.")
         if bytes(self.memory[BASE:END]) != stock:
+            if bytes(self.memory[BASE:END]) == firmware.ERASED:
+                self.completed = SECTORS
             _ = self._apply(saved, stock, None)
         self.check_protected(saved)
 
 
 def _check_replay(before: bytes, target: bytes, sim: Simulator) -> VirtualBootloader:
     device = replay(before[BASE:END], target, sim.completed)
-    steps = STEPS[: sim.completed]
+    steps = STEPS[SECTORS if device.already_erased else 0 : sim.completed]
     if (
         device.app != sim.memory[BASE:END]
         or device.restarted != sim.restarted
         or device.erased != sum(s.phase == "erase" for s in steps)
+        or device.blank_checked != (SIZE if device.erased and device.written else 0)
         or device.written != sum(s.end - s.offset for s in steps if s.phase == "write")
         or device.verified != sum(s.end - s.offset for s in steps if s.phase == "verify")
     ):
@@ -179,6 +183,7 @@ def recover_stock(
 def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, object]:
     sim, checkpoint, device = simulate(saved, target, cut, stock=stock)
     recovery_requests = 0
+    recovery_sectors = 0
     outcome = "verified" if sim.restarted else "unchanged"
     recovery = "unnecessary"
     if checkpoint is not None:
@@ -187,7 +192,9 @@ def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, o
             # The restart took effect before the reply was lost
             recovery = "restart-unconfirmed"
         elif sim.completed:
-            recovery_requests = recover_stock(bytes(sim.memory), saved, stock, checkpoint).requests
+            restored = recover_stock(bytes(sim.memory), saved, stock, checkpoint)
+            recovery_requests = restored.requests
+            recovery_sectors = restored.erased
             recovery = "stock-verified"
     return {
         "outcome": outcome,
@@ -195,6 +202,8 @@ def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, o
         "completed_steps": sim.completed,
         "bootloader_requests": device.requests,
         "recovery_requests": recovery_requests,
+        "recovery_erase_sectors": recovery_sectors,
+        "blank_checked_bytes": device.blank_checked,
         "erase_sectors": device.erased,
         "write_blocks": sum(s.phase == "write" for s in STEPS[: sim.completed]),
         "verified_bytes": device.verified,

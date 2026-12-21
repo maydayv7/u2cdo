@@ -7,10 +7,9 @@ from pathlib import Path
 
 from . import DeviceError, boot_reports, bootloader, firmware, plan, power, recovery, usb
 from .devices import Device
-from .firmware import BASE, END, FLASH_SIZE, PAYLOAD_SIZE, TARGETS
+from .firmware import BASE, END, ERASED, FLASH_SIZE, PAYLOAD_SIZE, TARGETS
 
 type Progress = Callable[[str, int, int], None]
-ERASED = b"\xff" * (END - BASE)
 
 
 def _send(channel: usb.Channel, packet: bytes) -> None:

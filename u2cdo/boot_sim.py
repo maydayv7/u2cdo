@@ -4,7 +4,7 @@ from typing import final
 
 from . import DeviceError, boot_reports
 from .boot_reports import BLOCK, ERASE, READ, RESTART, SECTOR, SECTORS, SIZE, WRITE, crc16
-from .firmware import BASE, PAYLOAD_SIZE
+from .firmware import BASE, ERASED, PAYLOAD_SIZE
 
 
 @final
@@ -13,10 +13,12 @@ class VirtualBootloader:
         if len(application) != SIZE:
             raise DeviceError("Invalid virtual application size.")
         self.app = bytearray(application)
+        self.already_erased = application == ERASED
         self.requests = 0
         self.erased = 0
+        self.blank_checked: int = 0
         self.written = 0
-        self.verified = 0
+        self.verified: int = 0
         self.restarted = False
 
     def receive(self, packet: bytes, *, sectors: int = SECTORS) -> bytes | None:
@@ -34,7 +36,8 @@ class VirtualBootloader:
         payload = b""
         if command == ERASE:
             if (
-                self.erased
+                self.already_erased
+                or self.erased
                 or address != BASE
                 or parameter != SIZE
                 or length
@@ -47,7 +50,8 @@ class VirtualBootloader:
                 return None
         elif command == WRITE:
             if (
-                self.erased != SECTORS
+                (not self.already_erased and self.erased != SECTORS)
+                or self.blank_checked not in (0, SIZE)
                 or address != BASE + self.written
                 or parameter != PAYLOAD_SIZE
                 or not length
@@ -62,16 +66,21 @@ class VirtualBootloader:
                 self.app[i] &= byte
             self.written += length
         elif command == READ:
+            checking_erase = not self.written and self.erased == SECTORS
+            offset = self.blank_checked if checking_erase else self.verified
             if (
-                self.written != PAYLOAD_SIZE
-                or address != BASE + self.verified
+                (not checking_erase and self.written != PAYLOAD_SIZE)
+                or address != BASE + offset
                 or not length
                 or length != parameter
-                or length != min(BLOCK, SIZE - self.verified)
+                or length != min(BLOCK, SIZE - offset)
             ):
                 raise DeviceError("Invalid simulated verification read.")
-            payload = bytes(self.app[self.verified : self.verified + length])
-            self.verified += length
+            payload = bytes(self.app[offset : offset + length])
+            if checking_erase:
+                self.blank_checked += length
+            else:
+                self.verified += length
         elif command == RESTART:
             if self.verified != SIZE or address or length or parameter:
                 raise DeviceError("Invalid simulated restart.")
@@ -99,11 +108,18 @@ def replay(application: bytes, target: bytes, completed: int) -> VirtualBootload
         return device
 
     # The bootloader receives one erase request even when power fails mid-erase
-    erase = boot_reports.erase()
-    if completed < SECTORS:
-        _ = device.receive(erase, sectors=completed)
-        return device
-    _expect(device, erase)
+    if not device.already_erased:
+        erase = boot_reports.erase()
+        if completed < SECTORS:
+            _ = device.receive(erase, sectors=completed)
+            return device
+        _expect(device, erase)
+        if completed > SECTORS:
+            for offset in range(0, SIZE, BLOCK):
+                blank = ERASED[offset : offset + BLOCK]
+                _expect(device, boot_reports.read(BASE + offset, len(blank)), blank)
+    elif completed < SECTORS:
+        raise DeviceError("A blank application has no erase to interrupt.")
     completed -= SECTORS
 
     for offset in range(0, PAYLOAD_SIZE, BLOCK):

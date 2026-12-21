@@ -249,8 +249,8 @@ class PlanTests(PlanFixture):
             self.assertEqual(result["outcome"], expected)
             self.assertTrue(result["protected_memory_unchanged"])
             if expected == "interrupted":
-                self.assertEqual(result["bootloader_requests"], 11)
-                self.assertEqual(result["recovery_requests"], 3320)
+                self.assertEqual(result["bootloader_requests"], 1703)
+                self.assertEqual(result["recovery_requests"], 5012)
                 self.assertEqual(result["write_blocks"], 10)
                 self.assertFalse(result["restart_sent"])
                 self.assertEqual(result["recovery"], "stock-verified")
@@ -319,7 +319,7 @@ class PlanTests(PlanFixture):
                 )
             sim = cast(dict[str, dict[str, object]], json.loads(output.getvalue()))["simulation"]
             record = Path(str(sim["recovery_record"]))
-            self.assertEqual(sim["bootloader_requests"], 11)
+            self.assertEqual(sim["bootloader_requests"], 1703)
             self.assertFalse(sim["restart_sent"])
             self.assertNotIn(b"unit01", record.read_bytes())
             self.assertNotIn(str(current), record.read_text())
@@ -332,7 +332,8 @@ class PlanTests(PlanFixture):
             result = cast(dict[str, object], json.loads(recovered.getvalue()))
             self.assertTrue(result["offline"])
             self.assertEqual(result["stock_app_sha256"], fw.TARGETS["stock"])
-            self.assertEqual(result["recovery_requests"], 3320)
+            self.assertEqual(result["recovery_requests"], 5012)
+            self.assertEqual(result["recovery_erase_sectors"], 19)
             self.assertEqual(result["recovery"], "stock-verified")
             usb.assert_not_called()
         self.assertEqual(current.read_bytes(), snapshot())
@@ -373,6 +374,20 @@ class PlanTests(PlanFixture):
         _ = record.write_bytes(sha256(body).hexdigest().encode() + b"\n" + body + b"\n")
         with self.assertRaisesRegex(DeviceError, "does not match"):
             _ = recovery.check(record, current, original)
+
+    def test_recovery_skips_a_second_erase_only_when_fully_blank(self):
+        current = self.save(snapshot())
+        original = self.save(snapshot("stock"), "original")
+        with patch("u2cdo.recovery.data_dir", return_value=self.root):
+            for sector, erased in ((18, 19), (19, 0)):
+                result = recovery.preflight(
+                    current, original, "xbox", fw.TARGETS["xbox"], interrupt=f"after:erase:{sector}"
+                )
+                sim = cast(dict[str, object], result["simulation"])
+                checked = recovery.check(Path(str(sim["recovery_record"])), current, original)
+                self.assertEqual(checked["recovery_erase_sectors"], erased)
+                self.assertEqual(checked["stock_app_sha256"], fw.TARGETS["stock"])
+                self.assertTrue(checked["restart_sent"])
 
     def test_stock_already_restored_needs_no_rewrite_on_recovery(self):
         current = self.save(snapshot())

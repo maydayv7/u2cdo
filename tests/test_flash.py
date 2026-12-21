@@ -25,8 +25,6 @@ class Controller:
         self.windows = windows
         self.fault = fault
         self.engine = VirtualBootloader(initial[fw.BASE : fw.END])
-        if initial[fw.BASE : fw.END] == b"\xff" * boot_reports.SIZE:
-            self.engine.erased = boot_reports.SECTORS
         self.reply = b""
         self.erases = 0
         self.writes = 0

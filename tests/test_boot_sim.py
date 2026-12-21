@@ -4,7 +4,7 @@ from unittest.mock import patch
 from u2cdo import DeviceError
 from u2cdo.boot_reports import crc16
 from u2cdo.boot_sim import VirtualBootloader, replay
-from u2cdo.firmware import PADDING, PAYLOAD_SIZE
+from u2cdo.firmware import ERASED, PADDING, PAYLOAD_SIZE
 from u2cdo.simulation import STEPS
 
 TARGET = bytes(range(256)) * (PAYLOAD_SIZE // 256) + PADDING
@@ -34,9 +34,12 @@ class BootSimulationTests(unittest.TestCase):
 
         with patch.object(VirtualBootloader, "receive", record):
             device = replay(INITIAL, TARGET, len(STEPS))
-        self.assertEqual(len(reports), 3320)
-        self.assertEqual(reports[:2], [ERASE, FIRST])
-        self.assertEqual(reports[1626], LAST)
+        self.assertEqual(len(reports), 5012)
+        self.assertEqual(reports[0], ERASE)
+        self.assertEqual(reports[1:1693], reports[3319:-1])
+        self.assertEqual(device.blank_checked, len(TARGET))
+        self.assertEqual(reports[1693], FIRST)
+        self.assertEqual(reports[3318], LAST)
         self.assertEqual(reports[-2:], [READ, RESTART])
         self.assertEqual(device.written, PAYLOAD_SIZE)
         self.assertEqual(device.verified, len(TARGET))
@@ -82,6 +85,16 @@ class BootSimulationTests(unittest.TestCase):
         with self.assertRaises(DeviceError):
             _ = device.receive(FIRST)
 
+    def test_blank_recovery_starts_at_the_first_write(self):
+        device = replay(ERASED, TARGET, len(STEPS))
+        self.assertEqual(device.requests, 3319)
+        self.assertEqual(device.erased, 0)
+        self.assertEqual(device.blank_checked, 0)
+        self.assertTrue(device.restarted)
+        self.assertEqual(bytes(device.app), TARGET)
+        with self.assertRaisesRegex(DeviceError, "erase"):
+            _ = VirtualBootloader(ERASED).receive(ERASE)
+
     def test_lost_or_corrupted_replies_stop_at_the_first_failure(self):
         receive = VirtualBootloader.receive
         seen: list[bytes] = []
@@ -89,7 +102,7 @@ class BootSimulationTests(unittest.TestCase):
         def fault(device: VirtualBootloader, packet: bytes) -> bytes | None:
             seen.append(packet)
             reply = receive(device, packet)
-            if packet != at or reply is None:
+            if packet != at or len(seen) != count or reply is None:
                 return reply
             if isinstance(damage, int):
                 return flip(reply, damage)
@@ -97,13 +110,15 @@ class BootSimulationTests(unittest.TestCase):
 
         cases: list[tuple[bytes, str | int, int]] = [
             (ERASE, "drop", 1),
-            (FIRST, "drop", 2),
-            (FIRST, "truncate", 2),
-            (LAST, "drop", 1627),
-            (READ, "drop", 3319),
-            (READ, 55, 3319),
+            (READ, "drop", 1693),
+            (READ, 55, 1693),
+            (FIRST, "drop", 1694),
+            (FIRST, "truncate", 1694),
+            (LAST, "drop", 3319),
+            (READ, "drop", 5011),
+            (READ, 55, 5011),
         ]
-        cases.extend((FIRST, i, 2) for i in (0, 2, 4, 6, 8, 10, 14))
+        cases.extend((FIRST, i, 1694) for i in (0, 2, 4, 6, 8, 10, 14))
         for at, damage, count in cases:
             seen.clear()
             with (

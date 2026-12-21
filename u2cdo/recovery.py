@@ -244,5 +244,6 @@ def check(
         "stock_app_sha256": sha256(restored.app).hexdigest(),
         "protected_memory_unchanged": True,
         "recovery_requests": restored.requests,
+        "recovery_erase_sectors": restored.erased,
         "restart_sent": restored.restarted,
     }

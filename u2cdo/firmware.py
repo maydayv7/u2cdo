@@ -11,6 +11,7 @@ RECORD = 0x3F000
 BANK_B = 0x40000
 PAYLOAD_SIZE = 0x12400
 PADDING = b"\xff" * (END - BASE - PAYLOAD_SIZE)
+ERASED = b"\xff" * (END - BASE)
 STOCK = "dfd443c77f831008aa453ee2c1c9cb6871c36f8947c548e61d4387fba0a9da70"
 
 # These cover the full application including the final sector's padding
