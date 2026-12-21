@@ -8,9 +8,11 @@ from . import DeviceError, backup, firmware
 from .firmware import BANK_B, BASE, END, PADDING, PAYLOAD_SIZE, PROFILES, TARGETS
 
 # Only these parts of a known Xbox application belong to its input profile
+INPUT_PACKER = (0xB908, 0xBAD4)
+REPORT_MAP = (0x18274, 0x1838F)
 XBOX_REGIONS = (
     (0xA214, 0xA216),  # scan response length
-    (0xB908, 0xBAD4),  # input report packer
+    INPUT_PACKER,
     (0x17254, 0x17271),  # advertised name
     (0x172C0, 0x172C2),  # gamepad appearance
     (0x172DC, 0x172F7),  # GATT name
@@ -20,7 +22,7 @@ XBOX_REGIONS = (
     (0x177A0, 0x177A4),  # report map length
     (0x177A8, 0x177AC),  # report map pointer
     (0x18098, 0x1809A),  # output report reference
-    (0x18274, 0x1838F),  # report map
+    REPORT_MAP,
 )
 OUTPUT = 0x18390
 NO_RUMBLE = bytes.fromhex("00a07007")

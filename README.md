@@ -138,9 +138,12 @@ Use `nix develop` for individual tools and `python -m unittest discover -s tests
 
 ### Controller firmware
 
-On x86-64 Linux, `nix build .#firmware` builds and checks the TC32 callbacks for firmware 1.09.
+On x86-64 Linux, `nix build .#firmware` builds and checks the TC32 code and HID report map for firmware 1.09.
 For local builds, `nix develop -c make -C firmware check` writes binaries, ELF files and disassembly to `build/firmware/`.
-Both commands run the C tests on the host and check the linked bytes without a controller or backup.
+Both commands run the C tests on the host, decode the report map and check the linked bytes without a controller or backup.
+
+The experimental input packer reads the physical buttons before onboard remapping.
+It sends L4 and R4 independently in a 19-byte Bluetooth payload. The host adds report ID 1.
 
 `ignore_output` reproduces the four bytes used by the input-only Xbox profiles.
 `bounded_rumble` is an offline experiment. It caps each motor at 100 out of 255 and each request at 250 ms.

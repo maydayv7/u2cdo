@@ -55,6 +55,8 @@
 
     cliSource = fileset.fileFilter (file: file.hasExt "py") ./u2cdo;
 
+    firmwarePython = pkgs.python3.withPackages (_: [pkgs.hid-tools]);
+
     firmware = pkgs.stdenv.mkDerivation {
       pname = "u2cdo-firmware";
       version = "1.09";
@@ -63,7 +65,7 @@
         fileset = fileset.unions [./firmware cliSource];
       };
 
-      nativeBuildInputs = [tc32 pkgs.python3];
+      nativeBuildInputs = [tc32 firmwarePython];
       makeFlags = ["-C" "firmware"];
       doCheck = true;
       checkTarget = "check";
@@ -107,7 +109,7 @@
       formatting = treefmt.check self;
       quality =
         pkgs.runCommand "u2cdo-quality" {
-          nativeBuildInputs = [pkgs.ruff pkgs.basedpyright pkgs.python3];
+          nativeBuildInputs = [pkgs.ruff pkgs.basedpyright firmwarePython];
         } ''
           cd ${self}
           ruff check --no-cache
@@ -118,7 +120,7 @@
 
     devShells.${system}.default = pkgs.mkShell {
       inputsFrom = [treefmt.devShell];
-      packages = [pkgs.python3 pkgs.basedpyright pkgs.systemd pkgs.gnumake tc32];
+      packages = [firmwarePython pkgs.basedpyright pkgs.systemd pkgs.gnumake tc32];
     };
   };
 }
