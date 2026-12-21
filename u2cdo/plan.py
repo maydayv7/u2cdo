@@ -5,10 +5,10 @@ from hashlib import sha256
 from pathlib import Path
 
 from . import DeviceError, backup, firmware
-from .firmware import BANK_B, BASE, END, PADDING, PAYLOAD_SIZE, PROFILES, TARGETS
-from .patches import NO_RUMBLE, OUTPUT, PADDLES, TIMING, TIMING_12_5_MS, XBOX_REGIONS, build_paddles
+from .firmware import BANK_B, BASE, END, PADDING, PADDLE_HASHES, PAYLOAD_SIZE, PROFILES, TARGETS
+from .patches import NO_RUMBLE, OUTPUT, TIMING, TIMING_12_5_MS, XBOX_REGIONS, build_paddles
 
-PLAN_PROFILES = (*TARGETS, *PADDLES)
+PLAN_PROFILES = (*TARGETS, *PADDLE_HASHES)
 
 
 def build(stock: bytes, source: bytes, profile: str) -> bytes:
@@ -18,7 +18,7 @@ def build(stock: bytes, source: bytes, profile: str) -> bytes:
     available = firmware.identify(source)
     if available is None:
         raise DeviceError("Unknown application cannot provide Bluetooth components.")
-    if profile in PADDLES:
+    if profile in PADDLE_HASHES:
         return build_paddles(stock, profile)
     if firmware.identify(stock) != ():
         raise DeviceError("Expected a stock 1.09 application with intact padding.")
@@ -107,16 +107,17 @@ def prepare(
 
     source = before
     if source_backup is not None:
-        if profile == "stock" or profile in PADDLES:
+        if profile == "stock" or profile in PADDLE_HASHES:
             raise DeviceError(f"The {profile} profile does not use --source-backup.")
         source = checked_snapshot(source_backup, against=data)[BASE:END]
     after = build(stock, source, profile)
     runs = differences(before, after)
     previous = firmware.identify(before)
-    experiment = profile in PADDLES
-    target = PADDLES[profile] if experiment else firmware.identify(after)
+    experiment = profile in PADDLE_HASHES
+    target = firmware.identify(after)
     if previous is None or target is None:
         raise DeviceError("Unsupported controller application.")
+    identities = {"bt_xbox", "bt_elite"}
     result: dict[str, object] = {
         "offline": True,
         "profile": profile,
@@ -127,7 +128,7 @@ def prepare(
         "target_app_sha256": sha256(after).hexdigest(),
         "current_patches": list(previous),
         "target_patches": list(target),
-        "pairing_may_change": experiment or ("bt_xbox" in previous) != ("bt_xbox" in target),
+        "pairing_may_change": identities.intersection(previous) != identities.intersection(target),
         "application_start": hex(BASE),
         "application_end_exclusive": hex(END),
         "no_change": not runs,

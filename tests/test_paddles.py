@@ -21,16 +21,21 @@ EXPECTED = {
 
 class PaddleHashTests(unittest.TestCase):
     def test_release_images_stay_out_of_usb_targets(self):
-        self.assertEqual(patches.PADDLE_HASHES.keys(), patches.PADDLES.keys())
-        self.assertTrue(patches.PADDLES.keys().isdisjoint(fw.TARGETS))
-        self.assertTrue(set(patches.PADDLE_HASHES.values()).isdisjoint(fw.TARGETS.values()))
+        self.assertEqual(fw.PADDLE_HASHES.keys(), EXPECTED.keys())
+        self.assertTrue(set(fw.PADDLE_HASHES.values()).issubset(fw.PROFILES))
+        self.assertTrue(fw.PADDLE_HASHES.keys().isdisjoint(fw.TARGETS))
+        self.assertTrue(set(fw.PADDLE_HASHES.values()).isdisjoint(fw.TARGETS.values()))
 
 
 class PaddleTests(PlanFixture):
     @override
     def setUp(self) -> None:
         super().setUp()
-        self.enterContext(patch.dict(patches.PADDLE_HASHES, EXPECTED))
+        profiles = {
+            digest: fw.PROFILES[fw.PADDLE_HASHES[name]] for name, digest in EXPECTED.items()
+        }
+        self.enterContext(patch.dict(fw.PROFILES, profiles))
+        self.enterContext(patch.dict(fw.PADDLE_HASHES, EXPECTED))
 
     def test_layout_uses_stock_and_only_changes_bluetooth_slots(self):
         for profile, digest in EXPECTED.items():
@@ -40,11 +45,53 @@ class PaddleTests(PlanFixture):
                 self.assertEqual(app, plan.build(STOCK, APPS["xbox-rumble-timing"], profile))
                 self.assertEqual(len(app), fw.END - fw.BASE)
                 self.assertEqual(app[fw.PAYLOAD_SIZE :], fw.PADDING)
-                self.assertIsNone(fw.identify(app))
+                self.assertEqual(fw.identify(app), fw.PROFILES[digest])
                 self.assertNotIn(digest, fw.TARGETS.values())
                 for address, length in plan.differences(STOCK, app):
                     slots = (*patches.XBOX_REGIONS, (0x18390, 0x18400))
                     self.assertTrue(any(lo <= address < address + length <= hi for lo, hi in slots))
+
+    def test_installed_profiles_can_restore_stock_and_recover_an_interruption(self):
+        saved = snapshot("stock")
+        original = self.save(saved, "original")
+        for profile, digest in EXPECTED.items():
+            with self.subTest(profile=profile):
+                app = plan.build(STOCK, STOCK, profile)
+                data = saved[: fw.BASE] + app + saved[fw.END :]
+                current = self.save(data)
+                info = fw.snapshot_info(data)
+                self.assertEqual(info["profile"], f"{profile} 1.09")
+                self.assertEqual(info["patches"], list(fw.PROFILES[digest]))
+                prepared = recovery.reviewed(
+                    current, original, "stock", fw.TARGETS["stock"], None, None
+                )
+                self.assertEqual(prepared.target, STOCK)
+                self.assertTrue(prepared.details["pairing_may_change"])
+                self.assertFalse(prepared.details["offline_only"])
+                same = plan.preview(current, profile)
+                self.assertTrue(same["no_change"])
+                self.assertFalse(same["pairing_may_change"])
+                result = plan.preview(
+                    current, "stock", original=original, simulate="after:erase:19"
+                )
+                self.assertEqual(
+                    cast(dict[str, object], result["simulation"])["recovery"], "stock-verified"
+                )
+                with self.assertRaisesRegex(DeviceError, "--source-backup"):
+                    _ = plan.prepare(current, "xbox")
+                with self.assertRaisesRegex(DeviceError, "stock 1.09"):
+                    _ = plan.prepare(current, "stock", original=current)
+
+    def test_modified_paddle_backup_is_not_a_recognized_application(self):
+        for profile in EXPECTED:
+            app = plan.build(STOCK, STOCK, profile)
+            for offset in (0, 0xB908 - fw.BASE, fw.PAYLOAD_SIZE, len(app) - 1):
+                image = bytearray(snapshot("stock"))
+                image[fw.BASE : fw.END] = app
+                image[fw.BASE + offset] ^= 1
+                self.assertIsNone(fw.snapshot_info(bytes(image))["patches"])
+                with self.assertRaisesRegex(DeviceError, "recognized"):
+                    _ = plan.prepare(self.save(bytes(image)), "stock")
 
     def test_gatt_fields_and_callback_selection(self):
         quiet = patches.build_paddles(STOCK, "paddles")

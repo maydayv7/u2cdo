@@ -3,7 +3,7 @@
 from hashlib import sha256
 
 from . import DeviceError, _tc32, firmware
-from .firmware import BASE, PAYLOAD_SIZE, TARGETS
+from .firmware import BASE, PADDLE_HASHES, PAYLOAD_SIZE, TARGETS
 
 # Only these parts of a known Xbox application belong to its input profile
 INPUT_PACKER = (0xB908, 0xBAD4)
@@ -27,22 +27,10 @@ NO_RUMBLE = _tc32.IGNORE_OUTPUT
 TIMING = 0xA0DE
 TIMING_12_5_MS = bytes.fromhex("0aa00aa100a2c8a3")
 
-# These profiles are only available to the planner and memory simulator
-PADDLES = {
-    "paddles": ("bt_elite", "independent_paddles"),
-    "paddles-rumble": ("bt_elite", "independent_paddles", "bounded_rumble"),
-}
-
-# Full 1.09 applications including padding, kept separate from USB targets
-PADDLE_HASHES = {
-    "paddles": "de3e6b386f2247b84e8b9064f9496d0de4e6ec0e280848f706e0a6d9d93cff03",
-    "paddles-rumble": "0a14bb6eb079aba27d40cfaa46268c618a2ce56ed172364e4816f16e410641be",
-}
-
 
 def build_paddles(stock: bytes, profile: str) -> bytes:
     """Assemble a paddle experiment using only stock 1.09 and the local TC32 build"""
-    if profile not in PADDLES:
+    if profile not in PADDLE_HASHES:
         raise DeviceError("Unknown paddle experiment.")
     if firmware.identify(stock) != () or sha256(stock).hexdigest() != TARGETS["stock"]:
         raise DeviceError("Expected a stock 1.09 application with intact padding.")

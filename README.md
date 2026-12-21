@@ -53,6 +53,8 @@ Backups, recovery records and logs stay in `./store/` at the root of this checko
 | `paddles`            | Elite BLE, L4/R4 | Off    | Stock                         |
 | `paddles-rumble`     | Elite BLE, L4/R4 | Capped | Stock                         |
 
+The CLI recognizes both paddle profiles in backups and can restore stock from either one. Installing a paddle profile is limited to simulation.
+
 Keep each backup with its own `SHA256SUMS`. Backups contain pairing keys and calibration data.
 By default, `plan` rebuilds from the verified stock 1.09 payload in bank B. Use `--original FILE` to supply an original backup instead.
 Xbox profiles reuse components from the current application or a separate `--source-backup FILE` from the same controller.

@@ -22,6 +22,12 @@ TARGETS = {
     "xbox-rumble-timing": "aa63a987cdfb377c2ed8b6835aca73ed6265e6ff9ca689f7331b0d352c68ea45",
 }
 
+# Recognize installed paddle builds without enabling them as USB targets
+PADDLE_HASHES = {
+    "paddles": "de3e6b386f2247b84e8b9064f9496d0de4e6ec0e280848f706e0a6d9d93cff03",
+    "paddles-rumble": "0a14bb6eb079aba27d40cfaa46268c618a2ce56ed172364e4816f16e410641be",
+}
+
 # Precision also installs the ring hooks, even at default brightness
 XBOX: tuple[Literal["bt_xbox"], Literal["bt_rumble"], Literal["ble_interval"]] = (
     "bt_xbox",
@@ -30,6 +36,8 @@ XBOX: tuple[Literal["bt_xbox"], Literal["bt_rumble"], Literal["ble_interval"]] =
 )
 PRECISION = ("ring_normal", "stick_precision")
 PROFILES: dict[str, tuple[str, ...]] = {
+    PADDLE_HASHES["paddles"]: ("bt_elite", "independent_paddles"),
+    PADDLE_HASHES["paddles-rumble"]: ("bt_elite", "independent_paddles", "bounded_rumble"),
     TARGETS["xbox"]: ("bt_xbox",),
     TARGETS["xbox-rumble"]: ("bt_xbox", "bt_rumble"),
     TARGETS["xbox-timing"]: ("bt_xbox", "ble_interval"),
@@ -73,7 +81,8 @@ def describe(app: bytes, record: bytes) -> FirmwareInfo:
     elif not patches:
         profile = "stock 1.09"
     else:
-        name = next((name for name, value in TARGETS.items() if value == digest), "modified")
+        known = TARGETS | PADDLE_HASHES
+        name = next((name for name, value in known.items() if value == digest), "modified")
         profile = f"{name} 1.09"
     version = record[12]
     return {

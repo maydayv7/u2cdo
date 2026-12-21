@@ -114,7 +114,8 @@ class Simulator:
         if sha256(target).hexdigest() not in TARGETS.values() and (
             stock is None
             or not any(
-                target == patches.build_paddles(stock, profile) for profile in patches.PADDLES
+                target == patches.build_paddles(stock, profile)
+                for profile in firmware.PADDLE_HASHES
             )
         ):
             raise DeviceError("Invalid simulated target application.")
