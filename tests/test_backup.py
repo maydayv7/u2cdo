@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import final
 from unittest.mock import Mock, patch
 
-from u2cdo import DeviceError, backup, firmware
+from u2cdo import DeviceError, backup, data_dir, firmware
 from u2cdo.cli import main
 
 
@@ -49,6 +49,51 @@ class BackupTests(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+
+    def test_source_and_installed_cli_use_the_same_private_directory(self):
+        checkout = self.root.resolve() / "checkout"
+        module = checkout / "u2cdo" / "__init__.py"
+        module.parent.mkdir(parents=True)
+        module.touch()
+        (checkout / "pyproject.toml").touch()
+        home = self.root / "home"
+        home.mkdir()
+        env = dict.fromkeys(("LOCALAPPDATA", "HOME", "XDG_DATA_HOME"), str(home))
+        with patch.dict(os.environ, env):
+            with patch("u2cdo.__file__", str(module)), patch("pathlib.Path.cwd", return_value=home):
+                path = Path(backup.create(self.reader)["backup"])
+                self.assertEqual(path.parents[2], checkout / "store")
+                self.assertEqual(backup.verified_bytes(path), self.data)
+                if os.name == "posix":
+                    self.assertEqual(path.parents[2].stat().st_mode & 0o777, 0o700)
+            installed = self.root / "site-packages" / "u2cdo" / "__init__.py"
+            with patch("u2cdo.__file__", str(installed)):
+                with patch("pathlib.Path.cwd", return_value=module.parent):
+                    self.assertEqual(data_dir(), path.parents[2])
+                with patch("pathlib.Path.cwd", return_value=home), self.assertRaises(DeviceError):
+                    _ = backup.create(self.reader)
+        self.assertEqual(list(home.iterdir()), [])
+
+    def test_portable_bundle_keeps_data_beside_the_launcher(self):
+        bundle = self.root.resolve()
+        (bundle / "u2cdo.cmd").touch()
+        module = bundle / "runtime" / "u2cdo" / "__init__.py"
+        with patch("u2cdo.__file__", str(module)):
+            self.assertEqual(data_dir(), bundle / "store")
+
+    @unittest.skipUnless(os.name == "posix", "requires symlinks")
+    def test_redirected_private_directories_cannot_receive_backups(self):
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        root = self.root / "store"
+        for link in (root, root / "backups"):
+            link.symlink_to(elsewhere, target_is_directory=True)
+            with self.assertRaisesRegex(DeviceError, "link"):
+                _ = backup.create(self.reader, root=root)
+            link.unlink()
+            root.mkdir(exist_ok=True)
+        self.read.assert_not_called()
+        self.assertEqual(list(elsewhere.iterdir()), [])
 
     def test_inconsistent_second_pass_or_interruption(self):
         for second in (self.data[:-1], self.data[::-1], OSError("unplugged")):

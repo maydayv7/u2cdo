@@ -134,7 +134,6 @@ class FlashTests(PlanFixture):
             patch("u2cdo.usb.devices", return_value=[BOOT], side_effect=scans),
             patch("u2cdo.usb.LinuxHID", return_value=controller),
             patch("u2cdo.usb.hid_module", return_value=Mock(device=Mock(return_value=controller))),
-            patch("u2cdo.usb.data_dir", return_value=self.root),
             patch("u2cdo.recovery.data_dir", return_value=self.root),
             patch("u2cdo.power.awake"),
             patch("sys.platform", "win32" if controller.windows else "linux"),
@@ -207,7 +206,27 @@ class FlashTests(PlanFixture):
         device = Controller(snapshot())
         with patch("u2cdo.recovery.begin", side_effect=OSError("Disk full")):
             self.assertEqual(self.invoke(device)[0], 1)
+        with patch("u2cdo.recovery.sync_directories", side_effect=OSError("Sync failed")):
+            self.assertEqual(self.invoke(device)[0], 1)
         self.assertEqual(device.erases, 0)
+
+    def test_recover_when_power_fails_inside_a_sector_or_a_block(self):
+        for fault in ("erase-timeout", "disconnect"):
+            with self.subTest(fault=fault):
+                failed = Controller(snapshot(), fault=fault)
+                self.assertEqual(self.invoke(failed)[0], 1)
+                self.assertEqual(failed.restarts, 0)
+                if fault == "erase-timeout":
+                    cut = fw.BASE + 3 * boot_reports.SECTOR + 137
+                    failed.memory[cut : fw.END] = snapshot()[cut : fw.END]
+                else:
+                    end = fw.BASE + failed.writes * boot_reports.BLOCK
+                    failed.memory[end - 19 : end] = b"\xff" * 19
+                fresh = Controller(bytes(failed.memory), windows=True)
+                code, _, error = self.invoke(fresh, "stock", record=self.record())
+                self.assertEqual(code, 0, error)
+                self.assertEqual(bytes(fresh.memory), snapshot("stock"))
+                self.assertEqual((fresh.verified, fresh.restarts), (fw.FLASH_SIZE, 1))
 
     def test_failed_mutations_never_retry_or_restart(self):
         for fault in (

@@ -7,7 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired
 
-from . import DeviceError, data_dir
+from . import DeviceError, data_dir, private_dir, sync_directories
 from .firmware import BASE, FLASH_SIZE, SnapshotInfo, snapshot_info
 
 if TYPE_CHECKING:
@@ -104,8 +104,7 @@ def create(
     progress: Callable[[int, int, int], None] | None = None,
     root: Path | None = None,
 ) -> SavedBackup:
-    root = (root or data_dir()) / "backups"
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    root = private_dir(root or data_dir(), "backups")
     passes: list[bytes] = []
     for number in (1, 2):
 
@@ -135,4 +134,5 @@ def create(
         info = verify(path)
         dest = root / f"{stamp}-{path.parent.name.removeprefix('.partial-')}"
         _ = path.parent.rename(dest)
+        sync_directories(dest, root, root.parent, root.parent.parent)
     return {"backup": str(dest / path.name), "passes": 2, **info}

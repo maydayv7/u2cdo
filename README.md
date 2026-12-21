@@ -37,7 +37,7 @@ To run from source on Windows, use `py -m pip install .` and `py -m u2cdo device
 | `monitor --scenario baseline`             | Record Bluetooth status, device presence and input activity until Ctrl+C        |
 
 For USB reads, connect one running controller directly by data cable and unplug its receiver.
-The CLI stores backups, recovery records and logs under `%LOCALAPPDATA%\u2cdo` or `$XDG_DATA_HOME/u2cdo`.
+Backups, recovery records and logs stay in `./store/` at the root of this checkout. Run installed commands from inside the checkout.
 
 ## Offline comparison
 
@@ -81,7 +81,7 @@ python -m u2cdo recover --check RECORD --current CURRENT.bin --original ORIGINAL
 
 ## USB flashing
 
-**Experimental.** The writer has been tested with simulated devices only. An interrupted write can leave the controller unable to boot. Keep the PC awake, use a direct USB data cable and unplug the receiver. Never disconnect during a write.
+**Experimental.** Writes and recovery have only been tested in simulation. The writer erases only the application (`0x6000` through `0x18fff`), leaving the USB bootloader intact. An interruption can prevent normal startup. There is no automatic rollback or guarantee of recovery. Keep the PC awake, use a direct USB data cable and unplug the receiver. Never disconnect during a write.
 
 Start with a fresh `backup create` in normal USB mode and the original stock 1.09 backup from the same controller. Review the stock restore before trying other profiles.
 
@@ -105,11 +105,13 @@ The writer checks all 512 KiB before and after confirmation, writes only the app
 
 For an Xbox profile supported by `flash`, use a fresh backup and review `plan --profile NAME` first. Use that profile and its hash for `flash`, with the same `--source-backup` if needed.
 
-If a write stops before verification, keep the printed `flash.record` and both backups. In update mode, use the same pre-write files and the **stock** target hash for recovery.
+If a write stops before verification, keep the printed `store/recovery/…/flash.record` and both pre-write backups. Recovery requires a responsive USB bootloader and an exact match outside the application. If needed, re-enter update mode with LB and RB. Use the **stock** target hash for recovery.
 
 ```sh
 python -m u2cdo flash --recover RECORD --current CURRENT.bin --original ORIGINAL.bin --confirm-target STOCK_HASH
 ```
+
+If verification succeeded but restart was unconfirmed, check normal startup before doing anything else. Do not repeat the flash.
 
 ## Battery
 

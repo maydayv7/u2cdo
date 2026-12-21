@@ -3,10 +3,9 @@ import sys
 import time
 from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager, nullcontext
-from pathlib import Path
-from typing import Protocol, final
+from typing import Protocol, cast, final
 
-from . import DeviceError, data_dir
+from . import DeviceError
 from .devices import Device, boot_target, devices, hid_module, usb_target
 from .firmware import BASE, END, FLASH_SIZE, RECORD, FirmwareInfo, describe
 
@@ -130,25 +129,31 @@ class Reader:
 
 
 @contextmanager
-def windows_lock(root: Path) -> Generator[None, None, None]:
-    import msvcrt
+def windows_lock() -> Generator[None, None, None]:
+    import ctypes
 
-    root.mkdir(parents=True, exist_ok=True)
-    with (root / "usb.lock").open("a+b") as lock:
-        _ = lock.seek(0)
-        try:
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            raise DeviceError("Another U2CDO process is using USB.") from None
-        try:
-            yield
-        finally:
-            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    # Separate checkouts and portable copies must share one USB lock
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateMutexW
+    create.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+    create.restype = ctypes.c_void_p
+    close = kernel.CloseHandle
+    close.argtypes = [ctypes.c_void_p]
+    close.restype = ctypes.c_int
+    handle = cast(int | None, create(None, False, r"Global\U2CDO.USB"))
+    if not handle:
+        raise DeviceError(f"Windows could not lock USB (error {ctypes.get_last_error()}).")
+    try:
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            raise DeviceError("Another U2CDO process is using USB.")
+        yield
+    finally:
+        _ = cast(int, close(handle))
 
 
 @contextmanager
 def connection(*, update_mode: bool) -> Generator[tuple[Channel, Device], None, None]:
-    with windows_lock(data_dir()) if os.name == "nt" else nullcontext():
+    with windows_lock() if os.name == "nt" else nullcontext():
         select_target = boot_target if update_mode else usb_target
         target = select_target(devices())
         if sys.platform == "win32":

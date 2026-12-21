@@ -3,6 +3,7 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 
+store/
 build/
 dist/
 *.egg-info/

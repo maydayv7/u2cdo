@@ -93,7 +93,6 @@ class BootloaderTests(unittest.TestCase):
         self, hid: BootHID, scans: list[list[Device]] | None = None
     ) -> Generator[None, None, None]:
         with (
-            patch("u2cdo.usb.data_dir", return_value=self.current.parent),
             patch("u2cdo.usb.devices", side_effect=scans, return_value=[BOOT]),
             patch("u2cdo.usb.sys.platform", "win32" if hid.windows else "linux"),
             patch("u2cdo.usb.hid_module", return_value=Mock(device=Mock(return_value=hid))),
@@ -275,19 +274,34 @@ class BootloaderTests(unittest.TestCase):
             scan.assert_not_called()
 
     def test_windows_lock_released_on_failure_and_busy_lock_refused(self):
-        locking = Mock()
-        library = Mock(locking=locking, LK_NBLCK=2, LK_UNLCK=0)
-        with patch.dict(sys.modules, {"msvcrt": library}):
-            with (
-                self.assertRaisesRegex(DeviceError, "removed"),
-                usb.windows_lock(self.current.parent),
-            ):
+        create = Mock(side_effect=[1, 2, None])
+        close = Mock()
+        with (
+            patch(
+                "ctypes.WinDLL",
+                return_value=Mock(CreateMutexW=create, CloseHandle=close),
+                create=True,
+            ),
+            patch("ctypes.get_last_error", side_effect=[0, 183, 5], create=True),
+        ):
+            with self.assertRaisesRegex(DeviceError, "removed"), usb.windows_lock():
+                with self.assertRaisesRegex(DeviceError, "Another U2CDO"), usb.windows_lock():
+                    self.fail("Busy USB lock was accepted")
+                close.assert_called_once_with(2)
                 raise DeviceError("removed")
-            self.assertEqual(locking.call_count, 2)
-            locking.side_effect = OSError("busy")
-            with (
-                self.assertRaisesRegex(DeviceError, "Another U2CDO"),
-                usb.windows_lock(self.current.parent),
-            ):
-                self.fail("Busy USB lock was accepted")
-            self.assertEqual(locking.call_count, 3)
+            close.assert_called_with(1)
+            with self.assertRaisesRegex(DeviceError, "error 5"), usb.windows_lock():
+                self.fail("Access without a USB lock was accepted")
+            self.assertEqual(close.call_count, 2)
+            self.assertEqual(create.call_args_list[0], create.call_args_list[1])
+
+    @unittest.skipUnless(sys.platform == "win32", "requires a Windows mutex")
+    def test_native_windows_lock_excludes_a_second_open(self):
+        with (
+            usb.windows_lock(),
+            self.assertRaisesRegex(DeviceError, "Another U2CDO"),
+            usb.windows_lock(),
+        ):
+            self.fail("Busy USB lock was accepted")
+        with usb.windows_lock():
+            pass

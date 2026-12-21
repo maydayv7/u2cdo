@@ -7,7 +7,7 @@ import time
 from datetime import UTC, datetime
 from typing import Protocol, cast, final
 
-from . import DeviceError, data_dir
+from . import DeviceError, data_dir, private_dir
 from .linux import LinuxMonitor
 from .windows import WindowsMonitor
 
@@ -194,8 +194,7 @@ def doctor(duration: int, transport: str) -> dict[str, object]:
 
 
 def monitor(duration: int | None, scenario: str) -> None:
-    root = data_dir() / "logs"
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root = private_dir(data_dir(), "logs")
     now = datetime.now(UTC)
     source = backend()
     try:

@@ -7,7 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import cast
 
-from . import DeviceError, data_dir, plan, simulation
+from . import DeviceError, data_dir, plan, private_dir, simulation, sync_directories
 from .firmware import BASE, END, TARGETS
 
 FORMAT = "u2cdo-offline-recovery-v1"
@@ -32,18 +32,8 @@ def _pack(fields: dict[str, object]) -> bytes:
     return sha256(body).hexdigest().encode() + b"\n" + body + b"\n"
 
 
-def _sync_directory(path: Path) -> None:
-    if os.name == "posix":
-        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-
-
 def _save(record: bytes, *, hardware: bool = False) -> Path:
-    root = data_dir() / "recovery"
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root = private_dir(data_dir(), "recovery")
     with tempfile.TemporaryDirectory(dir=root, prefix=".partial-") as tmp:
         path = Path(tmp) / ("flash.record" if hardware else "simulation.record")
         with path.open("xb") as stream:
@@ -57,9 +47,7 @@ def _save(record: bytes, *, hardware: bool = False) -> Path:
         dest = root / path.parent.name.removeprefix(".partial-")
         _ = path.parent.rename(dest)
         if hardware:
-            _sync_directory(dest)
-            _sync_directory(root)
-            _sync_directory(root.parent)
+            sync_directories(dest, root, root.parent, root.parent.parent)
     return dest / path.name
 
 
@@ -162,7 +150,7 @@ def finish(record: Path) -> None:
     if verified.exists():
         raise DeviceError("This USB update already passed verification.")
     _ = record.rename(verified)
-    _sync_directory(record.parent)
+    sync_directories(record.parent)
 
 
 def preflight(
