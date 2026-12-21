@@ -1,4 +1,4 @@
-"""Rehearse a reviewed update and verify recovery across separate CLI runs"""
+"""Keep live recovery records separate from offline rehearsals"""
 
 import json
 import os
@@ -14,7 +14,7 @@ FORMAT = "u2cdo-offline-recovery-v1"
 
 
 def _encode(prepared: plan.Prepared, cut: str, checkpoint: simulation.Checkpoint) -> bytes:
-    fields = {
+    fields: dict[str, object] = {
         "format": FORMAT,
         "profile": prepared.details["profile"],
         "target_app_sha256": prepared.details["target_app_sha256"],
@@ -24,15 +24,28 @@ def _encode(prepared: plan.Prepared, cut: str, checkpoint: simulation.Checkpoint
         "completed_steps": checkpoint.completed,
         "interrupted_sha256": checkpoint.interrupted_hash.hex(),
     }
+    return _pack(fields)
+
+
+def _pack(fields: dict[str, object]) -> bytes:
     body = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()
     return sha256(body).hexdigest().encode() + b"\n" + body + b"\n"
 
 
-def _save(record: bytes) -> Path:
+def _sync_directory(path: Path) -> None:
+    if os.name == "posix":
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def _save(record: bytes, *, hardware: bool = False) -> Path:
     root = data_dir() / "recovery"
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root, prefix=".partial-") as tmp:
-        path = Path(tmp) / "simulation.record"
+        path = Path(tmp) / ("flash.record" if hardware else "simulation.record")
         with path.open("xb") as stream:
             if os.name == "posix":
                 os.fchmod(stream.fileno(), 0o600)
@@ -43,10 +56,14 @@ def _save(record: bytes) -> Path:
             raise DeviceError("Could not verify the saved recovery record.")
         dest = root / path.parent.name.removeprefix(".partial-")
         _ = path.parent.rename(dest)
+        if hardware:
+            _sync_directory(dest)
+            _sync_directory(root)
+            _sync_directory(root.parent)
     return dest / path.name
 
 
-def _read(path: Path) -> tuple[bytes, str, str]:
+def _load(path: Path) -> tuple[bytes, dict[str, object]]:
     with path.open("rb") as stream:
         record = stream.read(4097)
     digest, _, body = record.partition(b"\n")
@@ -59,7 +76,11 @@ def _read(path: Path) -> tuple[bytes, str, str]:
         raise DeviceError("Invalid recovery record.") from None
     if not isinstance(fields, dict):
         raise DeviceError("Expected a recovery record.")
-    info = cast(dict[str, object], fields)
+    return record, cast(dict[str, object], fields)
+
+
+def _read(path: Path) -> tuple[bytes, str, str]:
+    record, info = _load(path)
     profile, cut = info.get("profile"), info.get("interruption")
     if (
         info.get("format") != FORMAT
@@ -78,6 +99,70 @@ def _interrupt(prepared: plan.Prepared, cut: str) -> tuple[bytes, simulation.Che
     return bytes(sim.memory), checkpoint, device.requests
 
 
+def reviewed(
+    current: Path,
+    original: Path,
+    profile: str,
+    confirm_target: str,
+    original_sha256: str | None,
+    source_backup: Path | None,
+) -> plan.Prepared:
+    prepared = plan.prepare(
+        current,
+        profile,
+        original=original,
+        original_sha256=original_sha256,
+        source_backup=source_backup,
+    )
+    if prepared.original_hash is None or sha256(prepared.stock).hexdigest() != TARGETS["stock"]:
+        raise DeviceError("Expected a verified original stock 1.09 backup.")
+    if confirm_target.lower() != sha256(prepared.target).hexdigest():
+        raise DeviceError(
+            "Target hash mismatch. Review the plan and confirm the full target SHA-256."
+        )
+    return prepared
+
+
+def _hardware_record(prepared: plan.Prepared, profile: str) -> bytes:
+    return _pack(
+        {
+            "format": "u2cdo-usb-recovery-v1",
+            "current_sha256": sha256(prepared.saved).hexdigest(),
+            "original_sha256": prepared.original_hash,
+            "profile": profile,
+            "target_app_sha256": TARGETS[profile],
+        }
+    )
+
+
+def begin(prepared: plan.Prepared, profile: str) -> Path:
+    return _save(_hardware_record(prepared, profile), hardware=True)
+
+
+def pending(record: Path, prepared: plan.Prepared) -> str:
+    if record.with_suffix(".verified").exists():
+        raise DeviceError("This USB update already passed verification.")
+    encoded, fields = _load(record)
+    profile = fields.get("profile")
+    if (
+        record.name != "flash.record"
+        or not isinstance(profile, str)
+        or profile not in TARGETS
+        or _hardware_record(prepared, profile) != encoded
+    ):
+        raise DeviceError("Expected a USB recovery record matching these exact backups.")
+    return profile
+
+
+def finish(record: Path) -> None:
+    # Retire the record before restart, even if the controller disappears immediately
+    verified = record.with_suffix(".verified")
+    if verified.exists():
+        raise DeviceError("This USB update already passed verification.")
+    _ = record.rename(verified)
+    _sync_directory(record.parent)
+
+
 def preflight(
     current: Path,
     original: Path,
@@ -88,19 +173,7 @@ def preflight(
     source_backup: Path | None = None,
     interrupt: str | None = None,
 ) -> dict[str, object]:
-    prepared = plan.prepare(
-        current,
-        profile,
-        original=original,
-        original_sha256=original_sha256,
-        source_backup=source_backup,
-    )
-    if prepared.original_hash is None or sha256(prepared.stock).hexdigest() != TARGETS["stock"]:
-        raise DeviceError("Preflight requires a verified original stock 1.09 backup.")
-    if confirm_target.lower() != sha256(prepared.target).hexdigest():
-        raise DeviceError(
-            "Target hash mismatch. Review the plan and confirm the full target SHA-256."
-        )
+    prepared = reviewed(current, original, profile, confirm_target, original_sha256, source_backup)
     result = {
         **prepared.details,
         "target_confirmed": True,

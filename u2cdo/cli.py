@@ -8,6 +8,7 @@ from . import DeviceError, backup, bootloader, linux, plan, recovery, usb, windo
 from .battery import battery
 from .devices import devices
 from .firmware import TARGETS, snapshot_info
+from .flash import flash
 from .monitor import SCENARIOS, doctor, monitor
 from .report import report
 
@@ -39,7 +40,7 @@ class Options(argparse.Namespace):
 
 def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(
-        prog="u2cdo", description="Read-only 8BitDo Ultimate 2C Wireless diagnostics"
+        prog="u2cdo", description="8BitDo Ultimate 2C Wireless diagnostics and firmware updates"
     )
     sub = cli.add_subparsers(dest="command", required=True)
     _ = sub.add_parser("devices", help="list candidate interfaces without probing firmware")
@@ -115,14 +116,34 @@ def parser() -> argparse.ArgumentParser:
         "recover", allow_abbrev=False, help="verify an interrupted simulation offline"
     )
     _ = recover.add_argument("--check", dest="file", required=True, type=Path, metavar="RECORD")
-    for command in (preflight, recover):
+    live = sub.add_parser(
+        "flash", allow_abbrev=False, help="write a verified application in USB update mode"
+    )
+    mode = live.add_mutually_exclusive_group(required=True)
+    _ = mode.add_argument(
+        "--profile", choices=TARGETS, help="reviewed profile, including stock for a restore"
+    )
+    _ = mode.add_argument(
+        "--recover",
+        dest="file",
+        type=Path,
+        metavar="RECORD",
+        help="restore stock after an interrupted USB write",
+    )
+    _ = live.add_argument(
+        "--confirm-target",
+        required=True,
+        metavar="SHA256",
+        help="full reviewed target hash, always stock for recovery",
+    )
+    for command in (preflight, recover, live):
         _ = command.add_argument(
             "--original", type=Path, required=True, help="original stock 1.09 backup"
         )
         _ = command.add_argument(
             "--source-backup", type=Path, help="separate Xbox backup for patch data"
         )
-    for command in (preview, restore, preflight, recover):
+    for command in (preview, restore, preflight, recover, live):
         _ = command.add_argument(
             "--current", type=Path, required=True, help="current backup with SHA256SUMS"
         )
@@ -222,9 +243,20 @@ def run(args: Options) -> object:
             diff=args.diff,
             simulate=args.simulate,
         )
-    if args.command in ("preflight", "recover"):
+    if args.command in ("preflight", "recover", "flash"):
         if args.current is None or args.original is None:
             raise DeviceError("Both verified backups are required.")
+        if args.command == "flash":
+            return flash(
+                args.current,
+                args.original,
+                "stock" if args.file is not None else args.profile,
+                args.confirm_target,
+                progress,
+                original_sha256=args.sha256,
+                source_backup=args.source_backup,
+                record=args.file,
+            )
         if args.command == "preflight":
             return recovery.preflight(
                 args.current,

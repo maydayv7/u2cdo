@@ -2,38 +2,9 @@
 
 from typing import final
 
-from . import DeviceError
-from .firmware import BASE, END, PAYLOAD_SIZE
-
-SECTOR = 4096
-BLOCK = 46
-SIZE = END - BASE
-SECTORS = SIZE // SECTOR
-WRITE, ERASE, READ, RESTART = 3, 4, 5, 7
-
-
-def crc16(data: bytes) -> int:
-    value = 0xFFFF
-    for byte in data:
-        value ^= byte
-        for _ in range(8):
-            value = (value >> 1) ^ (0xA001 if value & 1 else 0)
-    return value
-
-
-def _report(command: int, address: int, parameter: int, data: bytes = b"") -> bytes:
-    length = parameter if command == READ else len(data)
-    checksum = crc16(data) if data else 0
-    header = (
-        b"\x05"
-        + command.to_bytes(2, "little")
-        + bytes(2)
-        + length.to_bytes(2, "little")
-        + checksum.to_bytes(2, "little")
-        + parameter.to_bytes(4, "little")
-        + address.to_bytes(4, "little")
-    )
-    return (header + data).ljust(64, b"\0")
+from . import DeviceError, boot_reports
+from .boot_reports import BLOCK, ERASE, READ, RESTART, SECTOR, SECTORS, SIZE, WRITE, crc16
+from .firmware import BASE, PAYLOAD_SIZE
 
 
 @final
@@ -114,13 +85,7 @@ class VirtualBootloader:
 
 def _expect(device: VirtualBootloader, packet: bytes, expected: bytes = b"") -> None:
     reply = device.receive(packet)
-    if (
-        reply is None
-        or len(reply) != 64
-        or reply[:4] != b"\0\x05\0\0"
-        or reply[4:6] != packet[1:3]
-        or reply[6:18] != packet[5:17]
-    ):
+    if reply is None or not boot_reports.acknowledged(packet, reply):
         raise DeviceError("Missing or invalid simulated bootloader reply.")
     if reply[18 : 18 + len(expected)] != expected:
         raise DeviceError("Simulated bootloader readback failed. Restart blocked.")
@@ -134,7 +99,7 @@ def replay(application: bytes, target: bytes, completed: int) -> VirtualBootload
         return device
 
     # The bootloader receives one erase request even when power fails mid-erase
-    erase = _report(ERASE, BASE, SIZE)
+    erase = boot_reports.erase()
     if completed < SECTORS:
         _ = device.receive(erase, sectors=completed)
         return device
@@ -145,16 +110,16 @@ def replay(application: bytes, target: bytes, completed: int) -> VirtualBootload
         if not completed:
             return device
         data = target[offset : min(offset + BLOCK, PAYLOAD_SIZE)]
-        _expect(device, _report(WRITE, BASE + offset, PAYLOAD_SIZE, data))
+        _expect(device, boot_reports.write_block(offset, data))
         completed -= 1
     for offset in range(0, SIZE, BLOCK):
         if not completed:
             return device
         expected = target[offset : offset + BLOCK]
-        _expect(device, _report(READ, BASE + offset, len(expected)), expected)
+        _expect(device, boot_reports.read(BASE + offset, len(expected)), expected)
         completed -= 1
     if completed == 1:
-        _ = device.receive(_report(RESTART, 0, 0))
+        _ = device.receive(boot_reports.restart())
     elif completed:
         raise DeviceError("Unexpected step after simulated restart.")
     return device

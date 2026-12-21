@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Protocol, final
 
 from . import DeviceError, data_dir
-from .devices import boot_target, devices, hid_module, usb_target
+from .devices import Device, boot_target, devices, hid_module, usb_target
 from .firmware import BASE, END, FLASH_SIZE, RECORD, FirmwareInfo, describe
 
 CHUNK = 46
@@ -147,7 +147,7 @@ def windows_lock(root: Path) -> Generator[None, None, None]:
 
 
 @contextmanager
-def interface(*, update_mode: bool = False) -> Generator[Channel, None, None]:
+def connection(*, update_mode: bool) -> Generator[tuple[Channel, Device], None, None]:
     with windows_lock(data_dir()) if os.name == "nt" else nullcontext():
         select_target = boot_target if update_mode else usb_target
         target = select_target(devices())
@@ -163,9 +163,20 @@ def interface(*, update_mode: bool = False) -> Generator[Channel, None, None]:
         with closing(channel):
             if select_target(devices()) != target:
                 raise DeviceError("The connected interfaces changed. Retry with one controller.")
-            yield channel
-            if update_mode and select_target(devices()) != target:
-                raise DeviceError("The update interface changed during verification.")
+            yield channel, target
+
+
+def check_boot_target(target: Device) -> None:
+    if boot_target(devices()) != target:
+        raise DeviceError("The update interface changed during verification.")
+
+
+@contextmanager
+def interface(*, update_mode: bool = False) -> Generator[Channel, None, None]:
+    with connection(update_mode=update_mode) as (channel, target):
+        yield channel
+        if update_mode:
+            check_boot_target(target)
 
 
 @contextmanager

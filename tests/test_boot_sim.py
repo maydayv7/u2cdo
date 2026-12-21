@@ -2,7 +2,8 @@ import unittest
 from unittest.mock import patch
 
 from u2cdo import DeviceError
-from u2cdo.boot_sim import VirtualBootloader, crc16, replay
+from u2cdo.boot_reports import crc16
+from u2cdo.boot_sim import VirtualBootloader, replay
 from u2cdo.firmware import PADDING, PAYLOAD_SIZE
 from u2cdo.simulation import STEPS
 

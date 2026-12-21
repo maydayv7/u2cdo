@@ -28,6 +28,8 @@ To run from source on Windows, use `py -m pip install .` and `py -m u2cdo device
 | `restore --check ORIGINAL --current FILE` | Compare the original stock application with the current backup                  |
 | `preflight`                               | Rehearse a reviewed target with the original and current backups                |
 | `recover --check RECORD`                  | Verify stock recovery from a saved simulation                                   |
+| `flash --profile NAME`                    | Write a reviewed controller application over USB (experimental)                 |
+| `flash --recover RECORD`                  | Restore stock after an interrupted USB write (experimental)                     |
 | `battery`                                 | Read the connected Bluetooth controller's battery level                         |
 | `battery --watch`                         | Poll for low battery and charging changes until Ctrl+C                          |
 | `doctor`                                  | Check Bluetooth visibility and live input for eight seconds                     |
@@ -73,6 +75,38 @@ Use the printed `recovery_record` path for `RECORD`. Supply the same backups for
 ```sh
 python -m u2cdo preflight --current CURRENT.bin --original ORIGINAL.bin --profile xbox --confirm-target HASH --interrupt after:write:10
 python -m u2cdo recover --check RECORD --current CURRENT.bin --original ORIGINAL.bin
+```
+
+## USB flashing
+
+**Experimental.** The writer has been tested with simulated devices only. An interrupted write can leave the controller unable to boot. Keep the PC awake, use a direct USB data cable and unplug the receiver. Never disconnect during a write.
+
+Start with a fresh `backup create` in normal USB mode and the original stock 1.09 backup from the same controller. Review the stock restore before trying other profiles.
+
+```sh
+python -m u2cdo restore --check ORIGINAL.bin --current CURRENT.bin --simulate
+```
+
+With the controller off, hold LB and RB while connecting USB to enter update mode. Check the backup against the bootloader first.
+
+```sh
+python -m u2cdo bootloader --check CURRENT.bin
+```
+
+Only `flash` writes to the device. For a stock restore, replace `STOCK_HASH` with the full `target_app_sha256` from the restore check. Review the range and type the requested phrase in the terminal.
+
+```sh
+python -m u2cdo flash --profile stock --current CURRENT.bin --original ORIGINAL.bin --confirm-target STOCK_HASH
+```
+
+The writer checks all 512 KiB before and after confirmation, writes only the application, and verifies all 512 KiB before requesting a restart. Check normal startup and run `inspect` afterward. An unchanged application stays in update mode without erasing or restarting.
+
+For another profile, use a fresh backup and review `plan --profile NAME` first. Use that profile and its hash for `flash`, with the same `--source-backup` if needed.
+
+If a write stops before verification, keep the printed `flash.record` and both backups. In update mode, use the same pre-write files and the **stock** target hash for recovery.
+
+```sh
+python -m u2cdo flash --recover RECORD --current CURRENT.bin --original ORIGINAL.bin --confirm-target STOCK_HASH
 ```
 
 ## Battery

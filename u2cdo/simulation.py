@@ -6,7 +6,8 @@ from typing import Literal, final
 
 from . import DeviceError, firmware
 from .backup import validate_for_plan
-from .boot_sim import BLOCK, SECTOR, SIZE, VirtualBootloader, replay
+from .boot_reports import BLOCK, SECTOR, SIZE
+from .boot_sim import VirtualBootloader, replay
 from .firmware import BASE, CONTROLLER_ID, END, FLASH_SIZE, PADDING, PAYLOAD_SIZE, TARGETS
 
 

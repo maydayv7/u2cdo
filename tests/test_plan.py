@@ -51,7 +51,7 @@ def snapshot(profile: str = "xbox-rumble-timing") -> bytes:
     return bytes(buf)
 
 
-class PlanTests(unittest.TestCase):
+class PlanFixture(unittest.TestCase):
     @override
     def setUp(self) -> None:
         hashes = {k: sha256(v).hexdigest() for k, v in APPS.items()}
@@ -74,6 +74,8 @@ class PlanTests(unittest.TestCase):
         _ = (folder / "SHA256SUMS").write_text(f"{sha256(data).hexdigest()}  {file.name}\n")
         return file
 
+
+class PlanTests(PlanFixture):
     def test_all_profiles_rebuild_exactly(self):
         current = self.save(snapshot())
         for profile, expected in APPS.items():

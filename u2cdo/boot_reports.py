@@ -1,0 +1,68 @@
+"""Unnumbered 64-byte controller bootloader reports"""
+
+from . import DeviceError
+from .firmware import BASE, END, FLASH_SIZE, PAYLOAD_SIZE
+
+SECTOR = 4096
+BLOCK = 46
+SIZE = END - BASE
+SECTORS = SIZE // SECTOR
+WRITE, ERASE, READ, RESTART = 3, 4, 5, 7
+
+
+def crc16(data: bytes) -> int:
+    value = 0xFFFF
+    for byte in data:
+        value ^= byte
+        for _ in range(8):
+            value = (value >> 1) ^ (0xA001 if value & 1 else 0)
+    return value
+
+
+def _report(command: int, address: int, parameter: int, data: bytes = b"") -> bytes:
+    length = parameter if command == READ else len(data)
+    checksum = crc16(data) if data else 0
+    header = (
+        b"\x05"
+        + command.to_bytes(2, "little")
+        + bytes(2)
+        + length.to_bytes(2, "little")
+        + checksum.to_bytes(2, "little")
+        + parameter.to_bytes(4, "little")
+        + address.to_bytes(4, "little")
+    )
+    return (header + data).ljust(64, b"\0")
+
+
+def erase() -> bytes:
+    return _report(ERASE, BASE, SIZE)
+
+
+def write_block(offset: int, data: bytes) -> bytes:
+    if (
+        not 0 <= offset < PAYLOAD_SIZE
+        or offset % BLOCK
+        or len(data) != min(BLOCK, PAYLOAD_SIZE - offset)
+    ):
+        raise DeviceError("Invalid application write block.")
+    return _report(WRITE, BASE + offset, PAYLOAD_SIZE, data)
+
+
+def read(address: int, length: int) -> bytes:
+    if not 1 <= length <= BLOCK or address < 0 or address + length > FLASH_SIZE:
+        raise ValueError("Invalid bootloader read range.")
+    return _report(READ, address, length)
+
+
+def restart() -> bytes:
+    return _report(RESTART, 0, 0)
+
+
+def acknowledged(request: bytes, reply: bytes | None) -> bool:
+    return (
+        reply is not None
+        and len(reply) == 64
+        and reply[:4] == b"\0\x05\0\0"
+        and reply[4:6] == request[1:3]
+        and reply[6:18] == request[5:17]
+    )
