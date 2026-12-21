@@ -1,6 +1,7 @@
 #include "output.h"
 #include <assert.h>
 #include <stddef.h>
+#include <stdio.h>
 
 static unsigned int calls, strong, weak, ticks;
 
@@ -25,10 +26,29 @@ static void ignore(const unsigned char *packet) {
   assert(calls == 0);
 }
 
+static void emit_samples(unsigned char *packet) {
+  // Include the motor call so the HID decoder can check each effect
+  unsigned char *report = packet + 9;
+  const unsigned char durations[] = {0, 10, 255};
+  for (unsigned int mask = 0; mask < 16; ++mask) {
+    report[0] = mask;
+    for (unsigned int i = 0; i < sizeof(durations); ++i) {
+      report[5] = durations[i];
+      calls = 0;
+      assert(ignore_output(packet) == 0 && calls == 0);
+      assert(bounded_rumble(packet) == 0 && calls == 1);
+      assert(strong <= 100 && weak <= 100 && ticks <= 25);
+      const unsigned char motors[] = {strong, weak, ticks};
+      assert(fwrite(report, 8, 1, stdout) == 1);
+      assert(fwrite(motors, sizeof(motors), 1, stdout) == 1);
+    }
+  }
+}
+
 int main(void) {
   unsigned char packet[] = {
-      0, 15, 11, 0,  4,  0,  0x52, 0,   0, // ATT Write Command
-      3, 99, 99, 80, 40, 10, 255,  255,
+      0, 15, 11, 0,  4,  0,  0x52, 0, 0, // ATT Write Command
+      3, 97, 98, 80, 40, 10, 17,   4,
   };
   unsigned char *report = packet + 9;
   assert(ignore_output(NULL) == 0);
@@ -52,6 +72,7 @@ int main(void) {
       expect(packet, mask & 2 ? 80 : 0, mask & 1 ? 40 : 0, 10);
   }
 
+  emit_samples(packet);
   report[0] = 3;
   for (unsigned int level = 0; level <= 255; ++level) {
     report[3] = level;

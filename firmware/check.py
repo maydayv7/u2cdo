@@ -8,6 +8,35 @@ from hidtools.hid import ReportDescriptor
 from u2cdo import firmware, paddles, patches
 
 
+def check_rumble(directory: Path, descriptor: ReportDescriptor) -> None:
+    fields = [f for f in descriptor.output_reports[3].fields if not f.is_const]
+    expected = [
+        (0xF0097, 8, 4),
+        *((0xF0070, bit, 8) for bit in (16, 24, 32, 40)),
+        (0xF0050, 48, 8),
+        (0xF00A7, 56, 8),
+        (0xF007C, 64, 8),
+    ]
+    if [(f.usage, f.start, f.size) for f in fields] != expected:
+        raise SystemExit("The HID effect fields do not match the rumble callback")
+
+    samples = (directory / "output.samples").read_bytes()
+    cases = [(mask, hold) for mask in range(16) for hold in (0, 10, 255)]
+    if len(samples) != len(cases) * 11:
+        raise SystemExit("Unexpected rumble sample count")
+    for index, case in enumerate(cases):
+        i = index * 11
+        packet = [3, *samples[i : i + 8]]
+        mask, _, _, left, right, hold, _, _ = (int(f.get_values(packet)[0]) for f in fields)
+        if (mask, hold) != case:
+            raise SystemExit(f"Unexpected rumble mask or duration in sample {index}")
+        strong = min(left, 100) if mask & 2 else 0
+        weak = min(right, 100) if mask & 1 else 0
+        motors = (strong, weak, min(hold, 25)) if hold and (strong or weak) else (0, 0, 1)
+        if samples[i + 8 : i + 11] != bytes(motors):
+            raise SystemExit(f"Unexpected motor output for mask {mask} and duration {hold}")
+
+
 def check_report_map(directory: Path) -> None:
     data = (directory / "report_map.bin").read_bytes()
     start, end = patches.REPORT_MAP
@@ -24,6 +53,7 @@ def check_report_map(directory: Path) -> None:
     gamepad = descriptor.input_reports[1]
     if gamepad.size != 20 or descriptor.output_reports[3].size != 9:
         raise SystemExit("Unexpected HID report length including the report ID")
+    check_rumble(directory, descriptor)
 
     # HID bit offsets include the report ID prepended by the host
     fields = {f.usage: (f.start, f.size) for f in gamepad.fields if not f.is_const}

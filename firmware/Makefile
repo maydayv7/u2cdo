@@ -45,7 +45,7 @@ bundle: all
 	cp $(OUT)/_tc32.py ../u2cdo/_tc32.py
 
 check: all $(OUT)/test_output $(OUT)/test_input
-	$(OUT)/test_output
+	$(OUT)/test_output > $(OUT)/output.samples
 	$(OUT)/test_input > $(OUT)/input.samples
 	python3 -B bundle.py $(OUT) | cmp - ../u2cdo/_tc32.py
 	PYTHONPATH=.. python3 -B check.py $(OUT)
