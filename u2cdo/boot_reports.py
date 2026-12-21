@@ -58,11 +58,14 @@ def restart() -> bytes:
     return _report(RESTART, 0, 0)
 
 
-def acknowledged(request: bytes, reply: bytes | None) -> bool:
+def matches_command(request: bytes, reply: bytes) -> bool:
     return (
-        reply is not None
-        and len(reply) == 64
+        len(reply) == 64
         and reply[:4] == b"\0\x05\0\0"
         and reply[4:6] == request[1:3]
-        and reply[6:18] == request[5:17]
+        and reply[14:18] == request[13:17]
     )
+
+
+def acknowledged(request: bytes, reply: bytes) -> bool:
+    return matches_command(request, reply) and reply[6:14] == request[5:13]

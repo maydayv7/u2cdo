@@ -25,6 +25,8 @@ class Controller:
         self.windows = windows
         self.fault = fault
         self.engine = VirtualBootloader(initial[fw.BASE : fw.END])
+        if initial[fw.BASE : fw.END] == b"\xff" * boot_reports.SIZE:
+            self.engine.erased = boot_reports.SECTORS
         self.reply = b""
         self.erases = 0
         self.writes = 0
@@ -62,15 +64,21 @@ class Controller:
             if ack is None:
                 raise AssertionError("Incomplete emulator operation")
             self.reply = ack
+            if self.fault in ("short-echo", "bad-erase", "bad-block"):
+                self.reply = ack[:6] + bytes(8) + ack[14:]
             if command == 4:
                 self.erases += 1
                 self.memory[fw.BASE : fw.END] = self.engine.app
                 if self.fault == "erase-timeout":
                     self.reply = b""
+                elif self.fault in ("bad-erase", "false-success"):
+                    self.memory[fw.END - 1] = 0
             else:
                 self.writes += 1
                 start = address - fw.BASE
                 self.memory[address : address + size] = self.engine.app[start : start + size]
+                if self.fault == "bad-block":
+                    self.memory[address] ^= 1
                 if self.writes == 10:
                     if self.fault == "timeout":
                         self.reply = b""
@@ -227,6 +235,31 @@ class FlashTests(PlanFixture):
                 self.assertEqual(code, 0, error)
                 self.assertEqual(bytes(fresh.memory), snapshot("stock"))
                 self.assertEqual((fresh.verified, fresh.restarts), (fw.FLASH_SIZE, 1))
+
+    def test_recovery_skips_only_a_fully_erased_application(self):
+        failed = Controller(snapshot(), fault="erase-timeout")
+        self.assertEqual(self.invoke(failed, "stock")[0], 1)
+        record = self.record()
+        partial = Controller(bytes(failed.memory))
+        partial.memory[fw.END - 1] = 0
+        code, _, error = self.invoke(partial, "stock", record=record, confirm="cancel")
+        self.assertEqual(code, 1)
+        self.assertIn("Erase 0x6000", error)
+        self.assertEqual(partial.erases, 0)
+        blank = Controller(bytes(failed.memory), fault="short-echo")
+        code, _, error = self.invoke(blank, "stock", record=record)
+        self.assertEqual(code, 0, error)
+        self.assertIn("without another erase", error)
+        self.assertEqual((blank.erases, blank.writes, blank.restarts), (0, 1626, 1))
+        self.assertEqual(bytes(blank.memory), snapshot("stock"))
+
+    def test_verify_every_erase_and_blocks_with_incomplete_replies(self):
+        for fault, writes in (("bad-erase", 0), ("false-success", 0), ("bad-block", 1)):
+            device = Controller(snapshot(), fault=fault)
+            code, _, error = self.invoke(device, "stock")
+            self.assertEqual(code, 1)
+            self.assertIn("readback failed", error)
+            self.assertEqual((device.erases, device.writes, device.restarts), (1, writes, 0))
 
     def test_failed_mutations_never_retry_or_restart(self):
         for fault in (

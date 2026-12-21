@@ -49,6 +49,13 @@ def _read(channel: usb.Channel, address: int, size: int) -> bytes:
     return _query(channel, boot_reports.read(address, size), size)
 
 
+def verify_range(channel: usb.Channel, address: int, expected: bytes) -> None:
+    for offset in range(0, len(expected), usb.CHUNK):
+        block = expected[offset : offset + usb.CHUNK]
+        if _read(channel, address + offset, len(block)) != block:
+            raise DeviceError(f"Application readback failed at {address + offset:#x}.")
+
+
 def check_identity(channel: usb.Channel, saved: bytes) -> None:
     _identify(channel)
     header = _read(channel, 0, 16)

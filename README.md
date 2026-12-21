@@ -81,7 +81,7 @@ python -m u2cdo recover --check RECORD --current CURRENT.bin --original ORIGINAL
 
 ## USB flashing
 
-**Experimental.** Writes and recovery have only been tested in simulation. The writer erases only the application (`0x6000` through `0x18fff`), leaving the USB bootloader intact. An interruption can prevent normal startup. There is no automatic rollback or guarantee of recovery. Keep the PC awake, use a direct USB data cable and unplug the receiver. Never disconnect during a write.
+**Experimental.** A power loss can still prevent normal startup. There is no automatic rollback or guarantee of recovery. Keep the PC awake, use a direct USB data cable and unplug the receiver. Never disconnect during a write.
 
 Start with a fresh `backup create` in normal USB mode and the original stock 1.09 backup from the same controller. Review the stock restore before trying other profiles.
 
@@ -101,11 +101,11 @@ Only `flash` writes to the device. For a stock restore, replace `STOCK_HASH` wit
 python -m u2cdo flash --profile stock --current CURRENT.bin --original ORIGINAL.bin --confirm-target STOCK_HASH
 ```
 
-The writer checks all 512 KiB before and after confirmation, writes only the application, and verifies all 512 KiB before requesting a restart. Check normal startup and run `inspect` afterward. An unchanged application stays in update mode without erasing or restarting.
+The writer checks all 512 KiB before and after confirmation, erases and checks only the application area (`0x6000` through `0x18fff`), then programs it. It verifies all 512 KiB before requesting a restart. Check normal startup and run `inspect` afterward. An unchanged application stays in update mode without erasing or restarting.
 
 For an Xbox profile supported by `flash`, use a fresh backup and review `plan --profile NAME` first. Use that profile and its hash for `flash`, with the same `--source-backup` if needed.
 
-If a write stops before verification, keep the printed `store/recovery/…/flash.record` and both pre-write backups. Recovery requires a responsive USB bootloader and an exact match outside the application. If needed, re-enter update mode with LB and RB. Use the **stock** target hash for recovery.
+If a write stops before verification, keep the controller in update mode and preserve the printed `store/recovery/…/flash.record` and both pre-write backups. Recovery requires a responsive USB bootloader and an exact match outside the application. If needed, re-enter update mode with LB and RB. Use the **stock** target hash for recovery. If the entire application is already erased, recovery skips the erase.
 
 ```sh
 python -m u2cdo flash --recover RECORD --current CURRENT.bin --original ORIGINAL.bin --confirm-target STOCK_HASH

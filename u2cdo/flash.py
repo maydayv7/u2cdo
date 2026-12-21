@@ -10,6 +10,7 @@ from .devices import Device
 from .firmware import BASE, END, FLASH_SIZE, PAYLOAD_SIZE, TARGETS
 
 type Progress = Callable[[str, int, int], None]
+ERASED = b"\xff" * (END - BASE)
 
 
 def _send(channel: usb.Channel, packet: bytes) -> None:
@@ -18,33 +19,43 @@ def _send(channel: usb.Channel, packet: bytes) -> None:
         raise DeviceError("Short bootloader write.")
 
 
-def _command(channel: usb.Channel, packet: bytes, timeout_ms: int) -> None:
+def _command(channel: usb.Channel, packet: bytes, expected: bytes, timeout_ms: int) -> None:
     # A lost reply can mean the command already took effect
     _send(channel, packet)
     reply = bytes(channel.read(64, timeout_ms))
-    if not boot_reports.acknowledged(packet, reply):
-        address = int.from_bytes(packet[13:17], "little")
-        raise DeviceError(f"Invalid or missing bootloader acknowledgement at {address:#x}.")
+    address = int.from_bytes(packet[13:17], "little")
+    if not boot_reports.matches_command(packet, reply):
+        details = (
+            f"{len(reply)} bytes, status and command {reply[:6].hex()}" if reply else "no reply"
+        )
+        raise DeviceError(f"Invalid bootloader acknowledgement at {address:#x} ({details}).")
+    # Check every erased byte and any block whose reply didn't echo the write parameters
+    if packet[1] == boot_reports.ERASE or not boot_reports.acknowledged(packet, reply):
+        bootloader.verify_range(channel, address, expected)
 
 
-def _program(channel: usb.Channel, target: bytes, progress: Progress) -> None:
+def _program(channel: usb.Channel, target: bytes, progress: Progress, already_erased: bool) -> None:
     if (
         len(target) != END - BASE
         or target[PAYLOAD_SIZE:] != firmware.PADDING
         or sha256(target).hexdigest() not in TARGETS.values()
     ):
         raise DeviceError("Refusing an unrecognized application.")
-    progress("Erasing application", 0, 1)
-    _command(channel, boot_reports.erase(), 10_000)
-    progress("Erasing application", 1, 1)
+    if not already_erased:
+        progress("Erasing application", 0, 1)
+        _command(channel, boot_reports.erase(), ERASED, 10_000)
+        progress("Erasing application", 1, 1)
     for offset in range(0, PAYLOAD_SIZE, boot_reports.BLOCK):
         end = min(offset + boot_reports.BLOCK, PAYLOAD_SIZE)
-        _command(channel, boot_reports.write_block(offset, target[offset:end]), 1_000)
+        block = target[offset:end]
+        _command(channel, boot_reports.write_block(offset, block), block, 1_000)
         if end % 4096 < boot_reports.BLOCK or end == PAYLOAD_SIZE:
             progress("Writing application", end, PAYLOAD_SIZE)
 
 
-def _confirm(profile: str, prepared: plan.Prepared, current: bytes, recovering: bool) -> None:
+def _confirm(
+    profile: str, prepared: plan.Prepared, current: bytes, recovering: bool, already_erased: bool
+) -> None:
     if not sys.stdin.isatty():
         raise DeviceError("A live update requires an interactive terminal.")
     changes = sum(length for _, length in plan.differences(current, prepared.target))
@@ -53,7 +64,9 @@ def _confirm(profile: str, prepared: plan.Prepared, current: bytes, recovering: 
         "Ultimate 2C Wireless 1.09 over USB",
         f"Target {profile}  {sha256(prepared.target).hexdigest()}",
         f"Patches {patches}",
-        f"Erase {BASE:#x} through {END - 1:#x} ({changes} changed bytes)",
+        "Application already erased. Programming stock without another erase."
+        if already_erased
+        else f"Erase {BASE:#x} through {END - 1:#x} ({changes} changed bytes)",
         "Experimental firmware write. An interruption may leave the controller unbootable.",
         "Keep the cable connected and the computer awake until verification finishes.",
         sep="\n",
@@ -73,13 +86,14 @@ def _install(
     prepared: plan.Prepared,
     record: Path,
     progress: Progress,
+    already_erased: bool,
 ) -> None:
     expected = prepared.saved[:BASE] + prepared.target + prepared.saved[END:]
     print(f"Private recovery record: {record}", file=sys.stderr, flush=True)
     try:
         bootloader.check_identity(channel, prepared.saved)
         usb.check_boot_target(device)
-        _program(channel, prepared.target, progress)
+        _program(channel, prepared.target, progress, already_erased)
         _ = bootloader.verify(
             channel, expected, lambda n, size: progress("Verifying controller", n, size)
         )
@@ -142,7 +156,8 @@ def flash(
             and firmware.identify(app) is not None
         ):
             raise DeviceError("A different recognized application is installed. Recovery refused.")
-        _confirm(profile, prepared, app, record is not None)
+        already_erased = record is not None and app == ERASED
+        _confirm(profile, prepared, app, record is not None, already_erased)
         with power.awake():
             # A prompt can stay open indefinitely, so repeat the comparison after confirmation
             _ = bootloader.verify(
@@ -153,5 +168,5 @@ def flash(
                 record = recovery.begin(prepared, profile)
             if recovery.pending(record, prepared) != (prior or profile):
                 raise DeviceError("The recovery record changed during confirmation.")
-            _install(channel, device, prepared, record, progress)
+            _install(channel, device, prepared, record, progress, already_erased)
     return {**result, "outcome": "verified", "restart_sent": True}
