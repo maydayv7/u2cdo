@@ -118,7 +118,7 @@ def parser() -> argparse.ArgumentParser:
         "--interrupt", help="simulate an interruption and save a private recovery record"
     )
     recover = sub.add_parser(
-        "recover", allow_abbrev=False, help="verify an interrupted simulation offline"
+        "recover", allow_abbrev=False, help="check recovery files or a simulation offline"
     )
     _ = recover.add_argument("--check", dest="file", required=True, type=Path, metavar="RECORD")
     live = sub.add_parser(
@@ -133,7 +133,7 @@ def parser() -> argparse.ArgumentParser:
         dest="file",
         type=Path,
         metavar="RECORD",
-        help="restore stock after an interrupted USB write",
+        help="restore stock from flash.record or flash.spare and the adjacent backups",
     )
     _ = live.add_argument(
         "--confirm-target",
@@ -143,14 +143,20 @@ def parser() -> argparse.ArgumentParser:
     )
     for command in (preflight, recover, live):
         _ = command.add_argument(
-            "--original", type=Path, required=True, help="original stock 1.09 backup"
+            "--original",
+            type=Path,
+            required=command is preflight,
+            help="original stock 1.09 backup",
         )
         _ = command.add_argument(
             "--source-backup", type=Path, help="separate Xbox backup for patch data"
         )
     for command in (preview, restore, preflight, recover, live):
         _ = command.add_argument(
-            "--current", type=Path, required=True, help="current backup with SHA256SUMS"
+            "--current",
+            type=Path,
+            required=command not in (recover, live),
+            help="current backup with SHA256SUMS",
         )
         _ = command.add_argument(
             "--original-sha256", dest="sha256", help="original backup digest instead of SHA256SUMS"
@@ -249,12 +255,22 @@ def run(args: Options) -> object:
             simulate=args.simulate,
         )
     if args.command in ("preflight", "recover", "flash"):
-        if args.current is None or args.original is None:
+        current, original = args.current, args.original
+        if (
+            args.file is not None
+            and args.file.name in recovery.USB_RECORDS
+            and current is None
+            and original is None
+            and args.sha256 is None
+        ):
+            current = args.file.parent / "current.bin"
+            original = args.file.parent / "original.bin"
+        if current is None or original is None:
             raise DeviceError("Both verified backups are required.")
         if args.command == "flash":
             return flash(
-                args.current,
-                args.original,
+                current,
+                original,
                 "stock" if args.file is not None else args.profile,
                 args.confirm_target,
                 progress,
@@ -264,8 +280,8 @@ def run(args: Options) -> object:
             )
         if args.command == "preflight":
             return recovery.preflight(
-                args.current,
-                args.original,
+                current,
+                original,
                 args.profile,
                 args.confirm_target,
                 original_sha256=args.sha256,
@@ -276,8 +292,8 @@ def run(args: Options) -> object:
             raise DeviceError("Missing recovery record.")
         return recovery.check(
             args.file,
-            args.current,
-            args.original,
+            current,
+            original,
             original_sha256=args.sha256,
             source_backup=args.source_backup,
         )

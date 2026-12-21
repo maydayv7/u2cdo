@@ -103,7 +103,7 @@ class BackupTests(unittest.TestCase):
             self.assertFalse(list((self.root / "backups").iterdir()))
 
     def test_disk_failure_does_not_publish_partial_backup(self):
-        with patch("u2cdo.backup.os.fsync", side_effect=OSError), self.assertRaises(OSError):
+        with patch("u2cdo.os.fsync", side_effect=OSError), self.assertRaises(OSError):
             _ = backup.create(self.reader, root=self.root)
         self.assertFalse(list((self.root / "backups").iterdir()))
 

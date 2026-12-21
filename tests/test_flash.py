@@ -125,9 +125,13 @@ class FlashTests(PlanFixture):
         digest: str | None = None,
         tty: bool = True,
         scans: list[list[Device]] | None = None,
+        use_copies: bool = False,
     ) -> tuple[int, str, str]:
-        original = self.save(snapshot("stock"), "original")
-        current = self.save(snapshot())
+        backups: list[str] = []
+        if not use_copies:
+            original = self.save(snapshot("stock"), "original")
+            current = self.save(snapshot())
+            backups = ["--current", str(current), "--original", str(original)]
         mode = ["--recover", str(record)] if record else ["--profile", profile]
         phrase = "RECOVER stock" if record else f"FLASH {profile}"
 
@@ -153,10 +157,7 @@ class FlashTests(PlanFixture):
                 [
                     "flash",
                     *mode,
-                    "--current",
-                    str(current),
-                    "--original",
-                    str(original),
+                    *backups,
                     "--confirm-target",
                     digest or fw.TARGETS[profile],
                 ]
@@ -216,7 +217,60 @@ class FlashTests(PlanFixture):
             self.assertEqual(self.invoke(device)[0], 1)
         with patch("u2cdo.recovery.sync_directories", side_effect=OSError("Sync failed")):
             self.assertEqual(self.invoke(device)[0], 1)
+        with patch("u2cdo.recovery.backup.save_copies"):
+            self.assertEqual(self.invoke(device)[0], 1)
         self.assertEqual(device.erases, 0)
+
+    def test_spare_record_survives_loss_of_all_three_inputs(self):
+        initial = Controller(snapshot(), fault="disconnect")
+        self.assertEqual(self.invoke(initial)[0], 1)
+        record = self.record()
+        spare = record.with_suffix(".spare")
+        self.assertEqual(spare.read_bytes(), record.read_bytes())
+        if os.name == "posix":
+            for item in record.parent.iterdir():
+                self.assertEqual(item.stat().st_mode & 0o777, 0o600)
+        record.unlink()
+        for name in ("current", "original"):
+            (self.root / name / "controller.bin").unlink()
+
+        output = io.StringIO()
+        with patch("u2cdo.usb.connection") as connect, redirect_stdout(output):
+            self.assertEqual(main(["recover", "--check", str(spare)]), 0)
+            connect.assert_not_called()
+        result = cast(dict[str, object], json.loads(output.getvalue()))
+        self.assertEqual(result["profile"], "xbox")
+        self.assertEqual(result["stock_app_sha256"], fw.TARGETS["stock"])
+        self.assertFalse(result["hardware_checked"])
+        self.assertNotIn("unit01", output.getvalue())
+        fresh = Controller(bytes(initial.memory), windows=True)
+        code, _, error = self.invoke(fresh, "stock", record=spare, use_copies=True)
+        self.assertEqual(code, 0, error)
+        self.assertEqual(bytes(fresh.memory), snapshot("stock"))
+        self.assertTrue(record.with_suffix(".verified").exists())
+
+    def test_recovery_copies_and_retired_spares_fail_closed(self):
+        initial = Controller(snapshot(), fault="erase-timeout")
+        self.assertEqual(self.invoke(initial, "stock")[0], 1)
+        record = self.record()
+        spare = record.with_suffix(".spare")
+        fresh = Controller(bytes(initial.memory))
+        for file in (
+            record,
+            spare,
+            *(record.parent / name for name in ("original.bin", "current.bin", "SHA256SUMS")),
+        ):
+            data = file.read_bytes()
+            _ = file.write_bytes(b"bad")
+            path = spare if file == spare else record
+            with self.subTest(file=file.name):
+                self.assertEqual(
+                    self.invoke(fresh, "stock", record=path, scans=[], use_copies=True)[0], 1
+                )
+            _ = file.write_bytes(data)
+        self.assertEqual(self.invoke(fresh, "stock", record=record, use_copies=True)[0], 0)
+        self.assertEqual(self.invoke(fresh, "stock", record=spare, scans=[], use_copies=True)[0], 1)
+        self.assertEqual(fresh.restarts, 1)
 
     def test_recover_when_power_fails_inside_a_sector_or_a_block(self):
         for fault in ("erase-timeout", "disconnect"):

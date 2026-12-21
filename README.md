@@ -27,7 +27,7 @@ To run from source on Windows, use `py -m pip install .` and `py -m u2cdo device
 | `plan --current FILE --profile NAME`      | Preview a Bluetooth profile from a verified backup                              |
 | `restore --check ORIGINAL --current FILE` | Compare the original stock application with the current backup                  |
 | `preflight`                               | Rehearse a reviewed target with the original and current backups                |
-| `recover --check RECORD`                  | Verify stock recovery from a saved simulation                                   |
+| `recover --check RECORD`                  | Verify recovery files or replay a saved simulation                              |
 | `flash --profile NAME`                    | Write a reviewed controller application over USB (experimental)                 |
 | `flash --recover RECORD`                  | Restore stock after an interrupted USB write (experimental)                     |
 | `battery`                                 | Read the connected Bluetooth controller's battery level                         |
@@ -107,11 +107,16 @@ The writer checks all 512 KiB before and after confirmation, erases and checks o
 
 For an Xbox profile supported by `flash`, use a fresh backup and review `plan --profile NAME` first. Use that profile and its hash for `flash`, with the same `--source-backup` if needed.
 
-If a write stops before verification, keep the controller in update mode and preserve the printed `store/recovery/…/flash.record` and both pre-write backups. Recovery requires a responsive USB bootloader and an exact match outside the application. If needed, re-enter update mode with LB and RB. Use the **stock** target hash for recovery. If the entire application is already erased, recovery skips the erase.
+Before erasing, the CLI verifies private copies of both backups and two recovery records in `store/recovery/`. Keep the whole folder together. If a write stops before verification, leave the controller in update mode. Use the printed `flash.record` path for `RECORD`. If that file is missing or damaged, use `flash.spare` in the same folder.
+
+Check the files offline and review the **stock** hash before recovery. The controller must respond in update mode and match the pre-write backup outside the application. Recovery skips the erase when the entire application is already blank.
 
 ```sh
-python -m u2cdo flash --recover RECORD --current CURRENT.bin --original ORIGINAL.bin --confirm-target STOCK_HASH
+python -m u2cdo recover --check RECORD
+python -m u2cdo flash --recover RECORD --confirm-target STOCK_HASH
 ```
+
+For older records or missing backup copies, pass `--current CURRENT.bin --original ORIGINAL.bin` to both commands using the exact pre-write backups.
 
 If verification succeeded but restart was unconfirmed, check normal startup before doing anything else. Do not repeat the flash.
 

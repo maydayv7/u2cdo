@@ -1,16 +1,25 @@
 """Keep live recovery records separate from offline rehearsals"""
 
 import json
-import os
 import tempfile
 from hashlib import sha256
 from pathlib import Path
 from typing import cast
 
-from . import DeviceError, data_dir, plan, private_dir, simulation, sync_directories
+from . import (
+    DeviceError,
+    backup,
+    data_dir,
+    plan,
+    private_dir,
+    simulation,
+    sync_directories,
+    write_private,
+)
 from .firmware import BASE, END, TARGETS
 
 FORMAT = "u2cdo-offline-recovery-v1"
+USB_RECORDS = ("flash.record", "flash.spare")
 
 
 def _encode(prepared: plan.Prepared, cut: str, checkpoint: simulation.Checkpoint) -> bytes:
@@ -32,21 +41,21 @@ def _pack(fields: dict[str, object]) -> bytes:
     return sha256(body).hexdigest().encode() + b"\n" + body + b"\n"
 
 
-def _save(record: bytes, *, hardware: bool = False) -> Path:
+def _save(record: bytes, prepared: plan.Prepared | None = None) -> Path:
     root = private_dir(data_dir(), "recovery")
     with tempfile.TemporaryDirectory(dir=root, prefix=".partial-") as tmp:
-        path = Path(tmp) / ("flash.record" if hardware else "simulation.record")
-        with path.open("xb") as stream:
-            if os.name == "posix":
-                os.fchmod(stream.fileno(), 0o600)
-            _ = stream.write(record)
-            stream.flush()
-            os.fsync(stream.fileno())
-        if path.read_bytes() != record:
-            raise DeviceError("Could not verify the saved recovery record.")
+        path = Path(tmp) / ("flash.record" if prepared is not None else "simulation.record")
+        write_private(path, record)
+        if prepared is not None:
+            if prepared.original is None:
+                raise DeviceError("Missing original stock backup for recovery.")
+            write_private(path.with_suffix(".spare"), record)
+            backup.save_copies(
+                path.parent, {"current.bin": prepared.saved, "original.bin": prepared.original}
+            )
         dest = root / path.parent.name.removeprefix(".partial-")
         _ = path.parent.rename(dest)
-        if hardware:
+        if prepared is not None:
             sync_directories(dest, root, root.parent, root.parent.parent)
     return dest / path.name
 
@@ -126,7 +135,14 @@ def _hardware_record(prepared: plan.Prepared, profile: str) -> bytes:
 
 
 def begin(prepared: plan.Prepared, profile: str) -> Path:
-    return _save(_hardware_record(prepared, profile), hardware=True)
+    record = _save(_hardware_record(prepared, profile), prepared)
+    # Reopen the published files through the same checks used after an interruption
+    copies = plan.prepare(
+        record.parent / "current.bin", "stock", original=record.parent / "original.bin"
+    )
+    if pending(record.with_suffix(".spare"), copies) != profile:
+        raise DeviceError("The spare recovery record does not match the planned update.")
+    return record
 
 
 def pending(record: Path, prepared: plan.Prepared) -> str:
@@ -135,7 +151,7 @@ def pending(record: Path, prepared: plan.Prepared) -> str:
     encoded, fields = _load(record)
     profile = fields.get("profile")
     if (
-        record.name != "flash.record"
+        record.name not in USB_RECORDS
         or not isinstance(profile, str)
         or profile not in TARGETS
         or _hardware_record(prepared, profile) != encoded
@@ -196,6 +212,17 @@ def check(
     original_sha256: str | None = None,
     source_backup: Path | None = None,
 ) -> dict[str, object]:
+    if record.name in USB_RECORDS:
+        prepared = reviewed(
+            current, original, "stock", TARGETS["stock"], original_sha256, source_backup
+        )
+        return {
+            "offline": True,
+            "hardware_checked": False,
+            "profile": pending(record, prepared),
+            "stock_app_sha256": TARGETS["stock"],
+            "recovery": "files-verified",
+        }
     encoded, profile, cut = _read(record)
     prepared = plan.prepare(
         current,

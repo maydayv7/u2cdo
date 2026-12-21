@@ -1,4 +1,3 @@
-import os
 import re
 import tempfile
 from collections.abc import Callable
@@ -7,7 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired
 
-from . import DeviceError, data_dir, private_dir, sync_directories
+from . import DeviceError, data_dir, private_dir, sync_directories, write_private
 from .firmware import BASE, FLASH_SIZE, SnapshotInfo, snapshot_info
 
 if TYPE_CHECKING:
@@ -99,6 +98,14 @@ def verify(path: Path, expected: str | None = None, against: Path | None = None)
     return result
 
 
+def save_copies(folder: Path, images: dict[str, bytes]) -> None:
+    ledger: list[str] = []
+    for name, data in images.items():
+        write_private(folder / name, data)
+        ledger.append(f"{sha256(data).hexdigest()}  {name}\n")
+    write_private(folder / "SHA256SUMS", "".join(ledger).encode())
+
+
 def create(
     reader: "Reader",
     progress: Callable[[int, int, int], None] | None = None,
@@ -120,17 +127,7 @@ def create(
     # Keep partial backups hidden until the saved copy passes verification
     with tempfile.TemporaryDirectory(dir=root, prefix=".partial-") as tmp:
         path = Path(tmp) / f"controller-{stamp}.bin"
-        digest = sha256(data).hexdigest()
-        for file, content in [
-            (path, data),
-            (path.with_name("SHA256SUMS"), f"{digest}  {path.name}\n".encode()),
-        ]:
-            with file.open("xb") as stream:
-                if os.name == "posix":
-                    os.fchmod(stream.fileno(), 0o600)
-                _ = stream.write(content)
-                stream.flush()
-                os.fsync(stream.fileno())
+        save_copies(path.parent, {path.name: data})
         info = verify(path)
         dest = root / f"{stamp}-{path.parent.name.removeprefix('.partial-')}"
         _ = path.parent.rename(dest)

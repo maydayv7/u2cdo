@@ -77,8 +77,12 @@ class Prepared:
     saved: bytes
     stock: bytes
     target: bytes
-    original_hash: str | None
+    original: bytes | None
     details: dict[str, object]
+
+    @property
+    def original_hash(self) -> str | None:
+        return sha256(self.original).hexdigest() if self.original is not None else None
 
 
 def prepare(
@@ -92,11 +96,10 @@ def prepare(
 ) -> Prepared:
     data = checked_snapshot(current)
     before = data[BASE:END]
-    original_hash = None
+    verified = None
     if original is not None:
         verified = checked_snapshot(original, original_sha256, against=data)
         stock = verified[BASE:END]
-        original_hash = sha256(verified).hexdigest()
     else:
         if original_sha256 is not None:
             raise DeviceError("An original checksum requires --original.")
@@ -138,7 +141,7 @@ def prepare(
         result["changes"] = [
             {"address": hex(address), "length": length} for address, length in runs
         ]
-    return Prepared(data, stock, after, original_hash, result)
+    return Prepared(data, stock, after, verified, result)
 
 
 def preview(

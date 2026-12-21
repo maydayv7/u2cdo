@@ -27,6 +27,17 @@ def private_dir(root: Path, name: str) -> Path:
     return root / name
 
 
+def write_private(path: Path, data: bytes) -> None:
+    with path.open("xb") as stream:
+        if os.name == "posix":
+            os.fchmod(stream.fileno(), 0o600)
+        _ = stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    if path.read_bytes() != data:
+        raise DeviceError(f"Could not verify the saved copy of {path.name}.")
+
+
 def sync_directories(*paths: Path) -> None:
     if os.name != "posix":
         return
