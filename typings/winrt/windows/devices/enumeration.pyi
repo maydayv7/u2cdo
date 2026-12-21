@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from enum import IntEnum
 
 class DeviceInformationKind(IntEnum):
@@ -7,6 +7,11 @@ class DeviceInformationKind(IntEnum):
 class DeviceInformation:
     id: str
     name: str
+    properties: Mapping[str, object]
+    @staticmethod
+    def find_all_async(
+        selector: str, properties: Iterable[str], kind: DeviceInformationKind
+    ) -> Awaitable[Sequence[DeviceInformation]]: ...
     @staticmethod
     def create_watcher(
         selector: str, properties: Iterable[str], kind: DeviceInformationKind

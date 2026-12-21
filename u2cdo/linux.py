@@ -6,23 +6,29 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import cast, final
 
+from .battery import Level, Reading, percentage
 from .devices import BT, USB, XBOX
 
 EVENT = struct.Struct("@llHHi")
 INPUT_ROOT = Path("/sys/class/input")
+POWER_ROOT = Path("/sys/class/power_supply")
 type BluezProperties = Mapping[str, Mapping[str, object]]
 type BluezObjects = Mapping[str, Mapping[str, BluezProperties]]
 type InputEvent = tuple[int, int, int, int, int]
 
 
+def _controller(device: BluezProperties) -> bool:
+    name = str(device.get("Name", {}).get("data", "")).lower()
+    modalias = str(device.get("Modalias", {}).get("data", "")).lower()
+    return "ultimate 2c" in name or "v2dc8p301b" in modalias
+
+
 def link_status(objects: BluezObjects) -> str:
-    matches: list[object] = []
-    for obj in objects.values():
-        props = obj.get("org.bluez.Device1", {})
-        name = str(props.get("Name", {}).get("data", "")).lower()
-        modalias = str(props.get("Modalias", {}).get("data", "")).lower()
-        if "ultimate 2c" in name or "v2dc8p301b" in modalias:
-            matches.append(props.get("Connected", {}).get("data"))
+    matches = [
+        props.get("Connected", {}).get("data")
+        for obj in objects.values()
+        if _controller(props := obj.get("org.bluez.Device1", {}))
+    ]
     if len(matches) > 1:
         return "ambiguous"
     if not matches or not isinstance(matches[0], bool):
@@ -30,7 +36,7 @@ def link_status(objects: BluezObjects) -> str:
     return "connected" if matches[0] else "disconnected"
 
 
-def bluez() -> str:
+def _managed_objects() -> BluezObjects | None:
     try:
         response = subprocess.run(
             [
@@ -49,7 +55,7 @@ def bluez() -> str:
             check=True,
         )
         message = cast(dict[str, list[BluezObjects]], json.loads(response.stdout))
-        return link_status(message["data"][0])
+        return message["data"][0]
     except (
         OSError,
         subprocess.SubprocessError,
@@ -59,7 +65,95 @@ def bluez() -> str:
         TypeError,
         AttributeError,
     ):
+        return None
+
+
+def bluez() -> str:
+    objects = _managed_objects()
+    try:
+        return link_status(objects) if objects is not None else "unavailable"
+    except (TypeError, AttributeError):
         return "unavailable"
+
+
+def _attribute(path: Path) -> str:
+    try:
+        return path.read_text().strip().lower()
+    except OSError:
+        return ""
+
+
+def _power_supply(address: str, root: Path) -> Path | None:
+    if not address:
+        return None
+    # Some kernel drivers report charging state separately from BlueZ
+    for supply in root.glob("*"):
+        properties = _attribute(supply / "device/uevent").splitlines()
+        if (
+            f"hid_uniq={address.lower()}" in properties
+            and any(line.startswith("hid_id=0005:") for line in properties)
+            and _attribute(supply / "present") != "0"
+        ):
+            return supply
+    return None
+
+
+def battery_reading(objects: BluezObjects, root: Path = POWER_ROOT) -> Reading:
+    matches = [
+        (key, obj)
+        for key, obj in objects.items()
+        if _controller(obj.get("org.bluez.Device1", {}))
+        and obj["org.bluez.Device1"].get("Connected", {}).get("data") is True
+    ]
+    if len(matches) != 1:
+        return Reading("ambiguous" if matches else "disconnected", "bluez")
+    identity, obj = matches[0]
+    address = obj["org.bluez.Device1"].get("Address", {}).get("data")
+    supply = _power_supply(address, root) if isinstance(address, str) else None
+    value = obj.get("org.bluez.Battery1", {}).get("Percentage", {}).get("data")
+    percent = percentage(value)
+    charging = None
+    if supply is not None:
+        status = _attribute(supply / "status")
+        if status in ("charging", "discharging", "not charging", "full"):
+            charging = status == "charging"
+    if percent is not None:
+        return Reading("available", "bluez", identity, percent=percent, charging=charging)
+    if supply is not None:
+        levels: dict[str, Level] = {
+            "critical": "critical",
+            "low": "low",
+            "normal": "medium",
+            "high": "high",
+            "full": "full",
+        }
+        level = levels.get(_attribute(supply / "capacity_level"))
+        if level is not None:
+            return Reading(
+                "available", "linux-power-supply", identity, level=level, charging=charging
+            )
+        capacity = _attribute(supply / "capacity")
+        if capacity.isdecimal() and len(capacity) <= 3 and int(capacity) <= 100:
+            return Reading(
+                "available",
+                "linux-power-supply",
+                identity,
+                percent=int(capacity),
+                charging=charging,
+            )
+    return Reading(
+        "pending" if value is None else "unavailable", "bluez", identity, charging=charging
+    )
+
+
+def read_battery() -> Reading:
+    objects = _managed_objects()
+    if objects is not None:
+        try:
+            return battery_reading(objects)
+        except (TypeError, AttributeError, KeyError, OSError, UnicodeError):
+            pass
+    return Reading("unavailable", "bluez")
 
 
 def gamepads(root: Path = INPUT_ROOT) -> Iterator[tuple[str, Path, str, str]]:

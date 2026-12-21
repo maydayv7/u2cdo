@@ -4,7 +4,8 @@ import sys
 from pathlib import Path
 from typing import cast
 
-from . import DeviceError, backup, bootloader, plan, recovery, usb
+from . import DeviceError, backup, bootloader, linux, plan, recovery, usb, windows
+from .battery import battery
 from .devices import devices
 from .firmware import TARGETS, snapshot_info
 from .monitor import SCENARIOS, doctor, monitor
@@ -14,6 +15,9 @@ from .report import report
 class Options(argparse.Namespace):
     command: str = ""
     operation: str = ""
+    low: int = 20
+    watch: bool = False
+    interval: int = 30
     file: Path | None = None
     sha256: str | None = None
     against: Path | None = None
@@ -134,6 +138,24 @@ def parser() -> argparse.ArgumentParser:
             metavar="INTERRUPTION",
             help="rehearse in memory, optionally stopping at a step such as after:write:10",
         )
+    power = sub.add_parser("battery", allow_abbrev=False, help="read the Bluetooth battery level")
+    _ = power.add_argument(
+        "--watch", action="store_true", help="poll until Ctrl+C and alert in this terminal"
+    )
+    _ = power.add_argument(
+        "--low",
+        type=int,
+        default=20,
+        metavar="PERCENT",
+        help="low percentage threshold (default 20)",
+    )
+    _ = power.add_argument(
+        "--interval",
+        type=int,
+        default=30,
+        metavar="SECONDS",
+        help="poll interval with --watch (default 30, minimum 5)",
+    )
     diagnostic = sub.add_parser(
         "doctor", help="check link visibility and test live input without saving a log"
     )
@@ -175,6 +197,11 @@ def progress(label: str, done: int, total: int) -> None:
 
 
 def run(args: Options) -> object:
+    if args.command == "battery":
+        if sys.platform not in ("linux", "win32"):
+            raise DeviceError("Battery reporting is supported on Windows and Linux.")
+        read = windows.read_battery if sys.platform == "win32" else linux.read_battery
+        return battery(read, watch=args.watch, low=args.low, interval=args.interval)
     if args.command == "devices":
         return [d.public() for d in devices()]
     if args.command == "bootloader":

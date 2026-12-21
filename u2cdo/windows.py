@@ -1,12 +1,108 @@
+import asyncio
 import ctypes
 import queue
 from collections.abc import Callable
 from typing import TYPE_CHECKING, final
 
+from . import DeviceError
+from .battery import Level, Reading, percentage
 from .devices import hid_module, windows_devices
 
 if TYPE_CHECKING:
     import hid
+
+
+def _connected_selector() -> str:
+    from winrt.windows.devices.bluetooth import BluetoothConnectionStatus, BluetoothLEDevice
+
+    return BluetoothLEDevice.get_device_selector_from_connection_status(
+        BluetoothConnectionStatus.CONNECTED
+    )
+
+
+def _state_reader() -> Callable[[int, ctypes.Array[ctypes.c_uint32]], int]:
+    get_state = ctypes.WinDLL("xinput1_4").XInputGetState
+    get_state.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+    get_state.restype = ctypes.c_uint32
+    return get_state
+
+
+def xinput_level(kind: int, value: int) -> Level | None:
+    # XInput only defines levels for known wireless battery types
+    levels: tuple[Level, ...] = ("empty", "low", "medium", "full")
+    return levels[value] if kind in (2, 3) and 0 <= value < len(levels) else None
+
+
+def _xinput_battery(identity: str, charging: bool | None) -> Reading:
+    devices = windows_devices(hid_module())
+    candidates = [d for d in devices if d.mode == "bluetooth-xbox-candidate" and d.gamepad]
+    if not candidates:
+        return Reading("pending", "windows-bluetooth", identity, charging=charging)
+    if len(candidates) != 1 or any(d.mode != "bluetooth-xbox-candidate" for d in devices):
+        return Reading("ambiguous", "xinput")
+    state = (ctypes.c_uint32 * 4)()
+    get_state = _state_reader()
+    slots: list[int] = []
+    for slot in range(4):
+        result = get_state(slot, state)
+        if result == 0:
+            slots.append(slot)
+        elif result != 1167:
+            return Reading("unavailable", "xinput", identity)
+    if len(slots) != 1:
+        return Reading("ambiguous" if slots else "pending", "xinput", identity)
+    get_battery = ctypes.WinDLL("xinput1_4").XInputGetBatteryInformation
+    get_battery.argtypes = [ctypes.c_uint32, ctypes.c_ubyte, ctypes.POINTER(ctypes.c_ubyte)]
+    get_battery.restype = ctypes.c_uint32
+    info = (ctypes.c_ubyte * 2)()
+    if get_battery(slots[0], 0, info) != 0:
+        return Reading("unavailable", "xinput", identity)
+    kind, value = bytes(info)
+    level = xinput_level(kind, value)
+    return Reading(
+        "available" if level else "unavailable", "xinput", identity, level=level, charging=charging
+    )
+
+
+def _byte(value: object) -> int | None:
+    if value is None or type(value) is int:
+        return value
+    from winrt.system import unbox_uint8
+
+    try:
+        return unbox_uint8(value)
+    except (OSError, TypeError, ValueError, RuntimeError):
+        return None
+
+
+async def _battery() -> Reading:
+    from winrt.windows.devices.enumeration import DeviceInformation, DeviceInformationKind
+
+    life = "System.Devices.BatteryLife"
+    charge = "System.Devices.ChargingState"
+    operation = DeviceInformation.find_all_async(
+        _connected_selector(), [life, charge], DeviceInformationKind.ASSOCIATION_ENDPOINT
+    )
+    connected = await asyncio.wait_for(operation, timeout=5)
+    matches = [device for device in connected if "ultimate 2c" in (device.name or "").lower()]
+    if len(matches) != 1:
+        return Reading("ambiguous" if matches else "disconnected", "windows-bluetooth")
+    device = matches[0]
+    percent = percentage(_byte(device.properties.get(life)))
+    state = _byte(device.properties.get(charge))
+    charging = bool(state) if state in (0, 1) else None
+    if percent is not None:
+        return Reading(
+            "available", "windows-bluetooth", device.id, percent=percent, charging=charging
+        )
+    return _xinput_battery(device.id, charging)
+
+
+def read_battery() -> Reading:
+    try:
+        return asyncio.run(_battery())
+    except (DeviceError, ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError):
+        return Reading("unavailable", "windows-bluetooth")
 
 
 @final
@@ -14,17 +110,13 @@ class LinkWatcher:
     """Observe connected BLE endpoints without opening a GATT connection"""
 
     def __init__(self):
-        from winrt.windows.devices.bluetooth import BluetoothConnectionStatus, BluetoothLEDevice
         from winrt.windows.devices.enumeration import DeviceInformation, DeviceInformationKind
 
         self.events: queue.SimpleQueue[tuple[str, str]] = queue.SimpleQueue()
         self.connected: set[str] = set()
         self.status = "unobserved"
-        selector = BluetoothLEDevice.get_device_selector_from_connection_status(
-            BluetoothConnectionStatus.CONNECTED
-        )
         watcher = DeviceInformation.create_watcher(
-            selector, [], DeviceInformationKind.ASSOCIATION_ENDPOINT
+            _connected_selector(), [], DeviceInformationKind.ASSOCIATION_ENDPOINT
         )
         _ = watcher.add_added(lambda _, item: self.added(item.name, item.id))
         _ = watcher.add_updated(lambda _sender, _item: None)
@@ -65,10 +157,7 @@ class LinkWatcher:
 class WindowsMonitor:
     def __init__(self):
         self.hid = hid_module()
-        get_state = ctypes.WinDLL("xinput1_4").XInputGetState
-        get_state.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
-        get_state.restype = ctypes.c_uint32
-        self.get_state: Callable[[int, ctypes.Array[ctypes.c_uint32]], int] = get_state
+        self.get_state = _state_reader()
         key_state = ctypes.WinDLL("user32").GetAsyncKeyState
         key_state.argtypes = [ctypes.c_int]
         key_state.restype = ctypes.c_short

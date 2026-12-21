@@ -28,6 +28,8 @@ To run from source on Windows, use `py -m pip install .` and `py -m u2cdo device
 | `restore --check ORIGINAL --current FILE` | Compare the original stock application with the current backup                  |
 | `preflight`                               | Rehearse a reviewed target with the original and current backups                |
 | `recover --check RECORD`                  | Verify stock recovery from a saved simulation                                   |
+| `battery`                                 | Read the connected Bluetooth controller's battery level                         |
+| `battery --watch`                         | Poll for low battery and charging changes until Ctrl+C                          |
 | `doctor`                                  | Check Bluetooth visibility and live input for eight seconds                     |
 | `report [LOG ...]`                        | Analyze one or more monitor logs, defaulting to the latest                      |
 | `monitor --scenario baseline`             | Record Bluetooth status, device presence and input activity until Ctrl+C        |
@@ -72,6 +74,13 @@ Use the printed `recovery_record` path for `RECORD`. Supply the same backups for
 python -m u2cdo preflight --current CURRENT.bin --original ORIGINAL.bin --profile xbox --confirm-target HASH --interrupt after:write:10
 python -m u2cdo recover --check RECORD --current CURRENT.bin --original ORIGINAL.bin
 ```
+
+## Battery
+
+Run `battery` for one reading or `battery --watch --low 20 --interval 30` for terminal alerts.
+
+`sampled_utc` records when the CLI checked the OS. The controller's measurement time may be unknown.
+A delayed reading shows `pending`. If a reading disappears during watch mode, `stale` shows the seconds since the last successful sample in `last_seen_s`.
 
 ## Investigation
 
