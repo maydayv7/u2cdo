@@ -60,7 +60,8 @@ class Timeline:
             if diff.get("ble") == "disconnected" and self.state.get("ble") == "connected":
                 self.losses += 1
             self.state.update(diff)
-            self.emit("state", now, **diff)
+            # A link can disappear between the once-per-second activity samples
+            self.emit("state", now, last_activity_s=self.last_activity, **diff)
 
     def report(self, now: float, event: str) -> None:
         if event == "marker":

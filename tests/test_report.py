@@ -26,6 +26,47 @@ def finish(run: Session) -> Row:
 
 
 class ReportTests(unittest.TestCase):
+    def test_recent_input_survives_log_throttling_and_a_fast_reconnect(self):
+        stream = io.StringIO()
+        with redirect_stdout(io.StringIO()):
+            timeline = Timeline(stream, 100)
+            timeline.emit("start", 100, scenario="baseline")
+            timeline.update(100, {"ble": "connected", "xinput_slots": [0]})
+            timeline.update(101, {}, {"xinput": 1})
+            timeline.update(101.8, {}, {"xinput": 1})
+            timeline.update(104.5, {"ble": "disconnected", "xinput_slots": []})
+            timeline.update(104.6, {"ble": "connected", "xinput_slots": [0]})
+            timeline.update(105, {}, {"xinput": 1})
+            timeline.report(110, "stop")
+        run = Session()
+        for line in stream.getvalue().splitlines():
+            run.add(cast(Row, json.loads(line)))
+        summary = run.summary()
+        self.assertEqual(summary["ble_losses_with_recent_input"], 1)
+        for loss in cast(list[Row], summary["losses"]):
+            self.assertEqual(loss["seconds_since_input"], 2.7)
+            self.assertEqual(loss["recent_input_sources"], ["xinput"])
+            self.assertFalse(loss["observation_gap"])
+
+    def test_idle_loss_gap_and_unrelated_activity_are_distinct(self):
+        run = session(ble="connected", xinput_slots=[0], generic="present")
+        run.add({"seconds": 10, "event": "activity", "source": "xinput"})
+        run.add({"seconds": 11, "event": "observation_gap", "length_s": 0.6})
+        run.add({"seconds": 12, "event": "state", "ble": "disconnected", "generic": "lost"})
+        run.add({"seconds": 15, "event": "state", "ble": "connected"})
+        run.add({"seconds": 110, "event": "state", "ble": "disconnected"})
+        run.add({"seconds": 111, "event": "activity", "source": "hid"})
+        summary = run.summary()
+        self.assertEqual(summary["observed_ble_losses"], 2)
+        self.assertEqual(summary["ble_losses_with_recent_input"], 0)
+        first, generic, second = cast(list[Row], summary["losses"])
+        self.assertTrue(first["observation_gap"])
+        self.assertEqual(first["recent_input_sources"], ["xinput"])
+        self.assertIsNone(generic["seconds_since_input"])
+        self.assertEqual(second["seconds_since_input"], 100)
+        self.assertEqual(second["recent_input_sources"], [])
+        self.assertFalse(second["observation_gap"])
+
     def test_logs_correlate_ble_and_slot_loss_and_recovery(self):
         stream = io.StringIO()
         with redirect_stdout(io.StringIO()):
@@ -88,9 +129,11 @@ class ReportTests(unittest.TestCase):
     def test_wired_marker_ignores_unrelated_bluetooth_state(self):
         run = session(ble="connected", input="present")
         run.scenario = "usb"
+        run.add({"seconds": 8, "event": "activity", "source": "evdev"})
         run.add({"seconds": 9, "event": "state", "ble": "disconnected"})
         run.add({"seconds": 10, "event": "marker", "changes": 1})
         self.assertEqual(finish(run)["finding"], "input-stall-unconfirmed")
+        self.assertEqual(run.summary()["ble_losses_with_recent_input"], 0)
 
     def test_markers_need_input_on_the_same_path_before_and_after(self):
         for after, expected in (

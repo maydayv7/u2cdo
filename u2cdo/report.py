@@ -103,6 +103,18 @@ class Session:
         ):
             raise DeviceError("Expected a single monitor session in chronological order.")
         self.end = now
+        if event in ("state", "marker", "heartbeat", "stop"):
+            latest = row.get("last_activity_s")
+            if isinstance(latest, dict):
+                times = cast(Row, latest)
+            else:
+                times = {"input": row.get("last_change_s")}
+            for path in (*SOURCES, "input"):
+                if times.get(path) is not None:
+                    when = seconds(times[path])
+                    if when > now:
+                        raise DeviceError("Input time exceeds the observation time.")
+                    self.activity.setdefault(path, []).append(when)
         if event == "start":
             self.started = True
             scenario, system = row.get("scenario"), row.get("os")
@@ -123,17 +135,6 @@ class Session:
             if type(count) is not int or count < self.changes:
                 raise DeviceError("Invalid input count in monitor log.")
             self.changes = count
-            latest = row.get("last_activity_s")
-            if isinstance(latest, dict):
-                times = cast(Row, latest)
-            else:
-                times = {"input": row.get("last_change_s")}
-            for path in (*SOURCES, "input"):
-                if times.get(path) is not None:
-                    when = seconds(times[path])
-                    if when > now:
-                        raise DeviceError("Input time exceeds the observation time.")
-                    self.activity.setdefault(path, []).append(when)
             if event == "marker":
                 linked = self.state.get("ble") == "connected"
                 readable = (
@@ -187,9 +188,29 @@ class Session:
             "next_check": NEXT_CHECK[result],
         }
 
+    def loss_summary(self, loss: Loss) -> Row:
+        at = loss.at
+        sources = self.activity.keys() if loss.source == "bluetooth" else (loss.source,)
+        if loss.source == "bluetooth" and self.scenario in ("usb", "receiver"):
+            sources = ()
+        last = {
+            source: max((t for t in self.activity.get(source, []) if t <= at), default=None)
+            for source in sources
+        }
+        latest = max((t for t in last.values() if t is not None), default=None)
+        recent = sorted(source for source, t in last.items() if t is not None and t >= at - WINDOW)
+        gap = any(start <= at and end >= at - WINDOW for start, end in self.gaps)
+        return {
+            **loss.summary(),
+            "seconds_since_input": None if latest is None else round(at - latest, 3),
+            "recent_input_sources": recent,
+            "observation_gap": gap,
+        }
+
     def summary(self) -> Row:
         if not self.started:
             raise DeviceError("No session found in monitor log.")
+        losses = [self.loss_summary(loss) for loss in self.losses]
         return {
             "os": self.os,
             "scenario": self.scenario,
@@ -197,10 +218,17 @@ class Session:
             "complete": self.complete,
             "ble_connection_observed": self.ble_seen,
             "observed_ble_losses": sum(loss.source == "bluetooth" for loss in self.losses),
+            "ble_losses_with_recent_input": sum(
+                1
+                for loss in losses
+                if loss["source"] == "bluetooth"
+                and loss["recent_input_sources"]
+                and not loss["observation_gap"]
+            ),
             "input_changes": self.changes,
             "activity_sources": sorted(self.activity),
             "observation_gaps": len(self.gaps),
-            "losses": [loss.summary() for loss in self.losses],
+            "losses": losses,
             "marker_window_s": WINDOW,
             "markers": [self.marker(*marker) for marker in self.markers],
         }
