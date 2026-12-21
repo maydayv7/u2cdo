@@ -150,6 +150,10 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(
             found, [Device("bluetooth-xbox-candidate", b"BTHLE-private", gamepad=True)]
         )
+        named = dict(row, product_string="8BitDo Ultimate 2C (L4/R4)")
+        self.assertTrue(
+            windows_devices(Mock(enumerate=Mock(side_effect=[[], [named]])))[0].paddle_input
+        )
         with self.assertRaises(DeviceError):
             _ = usb_target(found)
 
@@ -174,7 +178,9 @@ class DiscoveryTests(unittest.TestCase):
                 )
                 _ = (event / "id/bustype").write_text(f"{bus:04x}")
                 _ = (event / "name").write_text(name)
-                modes = [d.mode for d in linux_devices(root)]
+                found = linux_devices(root)
+                self.assertEqual(any(d.paddle_input for d in found), expected)
+                modes = [d.mode for d in found]
                 transports = [t for _, _, t, _ in linux.gamepads(root)]
                 self.assertEqual(modes, ["bluetooth-xbox-candidate"] if expected else [])
                 self.assertEqual(transports, ["bluetooth"] if expected else [])

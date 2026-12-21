@@ -8,6 +8,7 @@ class Interface(TypedDict):
     usage_page: NotRequired[int]
     usage: NotRequired[int]
     manufacturer_string: NotRequired[str | None]
+    product_string: NotRequired[str | None]
 
 class device:
     def open_path(self, path: bytes) -> None: ...

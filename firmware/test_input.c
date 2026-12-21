@@ -108,7 +108,7 @@ static void emit_samples(void) {
   // The HID decoder checks these presses and the final release
   const unsigned int left = 1u << 26, right = 1u << 25;
   const unsigned int chord = left | right | (1u << 13) | (1u << 10);
-  const unsigned int samples[] = {0, left, right, chord, 0};
+  const unsigned int samples[] = {0, left, 0, right, 0, left | right, 0, chord};
   for (unsigned int i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i) {
     sample(samples[i]);
     assert(fwrite(report, sizeof(report), 1, stdout) == 1);

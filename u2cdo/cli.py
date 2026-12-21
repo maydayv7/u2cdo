@@ -10,6 +10,7 @@ from .devices import devices
 from .firmware import TARGETS, snapshot_info
 from .flash import flash
 from .monitor import SCENARIOS, doctor, monitor
+from .paddles import check_paddles
 from .report import report
 
 
@@ -170,6 +171,12 @@ def parser() -> argparse.ArgumentParser:
             metavar="INTERRUPTION",
             help="rehearse in memory, optionally stopping at a step such as after:write:10",
         )
+    paddles = sub.add_parser(
+        "paddles", allow_abbrev=False, help="check independent L4 and R4 Bluetooth reports"
+    )
+    _ = paddles.add_argument(
+        "--duration", type=int, default=30, help="seconds to complete the check"
+    )
     power = sub.add_parser("battery", allow_abbrev=False, help="read the Bluetooth battery level")
     _ = power.add_argument(
         "--watch", action="store_true", help="poll until Ctrl+C and alert in this terminal"
@@ -229,6 +236,10 @@ def progress(label: str, done: int, total: int) -> None:
 
 
 def run(args: Options) -> object:
+    if args.command == "paddles":
+        if args.duration is None or args.duration < 1:
+            raise DeviceError("Duration must be a positive number of seconds.")
+        return check_paddles(args.duration)
     if args.command == "battery":
         if sys.platform not in ("linux", "win32"):
             raise DeviceError("Battery reporting is supported on Windows and Linux.")

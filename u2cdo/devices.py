@@ -11,7 +11,8 @@ if TYPE_CHECKING:
 
 USB = (0x2DC8, 0x310A)
 BT = (0x2DC8, 0x301B)
-XBOX_BLUETOOTH = ((0x045E, 0x0B13), (0x045E, 0x0B22))
+ELITE = (0x045E, 0x0B22)
+XBOX_BLUETOOTH = ((0x045E, 0x0B13), ELITE)
 RECEIVER = (0x2DC8, 0x301C)
 BOOT = (0x2DC8, 0x3208)
 VENDOR_PAGE = 0xFF7A
@@ -29,6 +30,7 @@ class Device:
     path: bytes | str
     accessible: bool | None = None
     gamepad: bool = False
+    paddle_input: bool = False
 
     def public(self) -> dict[str, str | bool | None]:
         return {"mode": self.mode, "accessible": self.accessible}
@@ -99,7 +101,8 @@ def linux_devices(root: Path = HID_ROOT) -> list[Device]:
         if mode:
             path = f"/dev/{node.name}"
             access = os.R_OK | os.W_OK if mode in ("usb-vendor", "update-mode") else os.R_OK
-            result.append(Device(mode, path, os.access(path, access)))
+            paddles = ids == ELITE and "ultimate 2c" in props.get("HID_NAME", "").lower()
+            result.append(Device(mode, path, os.access(path, access), paddle_input=paddles))
     return result
 
 
@@ -129,7 +132,9 @@ def windows_devices(api: HidApi) -> list[Device]:
             )
             if mode:
                 gamepad = row.get("usage_page") == 1 and row.get("usage") in (4, 5)
-                result.append(Device(mode, path, gamepad=gamepad))
+                product = row.get("product_string") or ""
+                paddles = ids == ELITE and gamepad and "ultimate 2c" in product.lower()
+                result.append(Device(mode, path, gamepad=gamepad, paddle_input=paddles))
     return result
 
 

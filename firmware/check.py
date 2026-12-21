@@ -5,7 +5,7 @@ from pathlib import Path
 
 from hidtools.hid import ReportDescriptor
 
-from u2cdo import firmware, patches
+from u2cdo import firmware, paddles, patches
 
 
 def check_report_map(directory: Path) -> None:
@@ -51,14 +51,17 @@ def check_report_map(directory: Path) -> None:
         raise SystemExit("Buttons must belong to the gamepad collection")
     samples = (directory / "input.samples").read_bytes()
     # L4 is button 23, R4 is 21, and the chord includes A and LB
-    presses = ((), (23,), (21,), (1, 5, 21, 23), ())
+    presses = ((), (23,), (), (21,), (), (21, 23), (), (1, 5, 21, 23))
     if len(samples) != 19 * len(presses):
-        raise SystemExit("Expected five Bluetooth payloads from the input packer")
+        raise SystemExit("Unexpected Bluetooth sample count from the input packer")
+    packets: list[bytes] = []
     for i, wanted in enumerate(presses):
         packet = [1, *samples[19 * i : 19 * (i + 1)]]
+        packets.append(bytes(packet))
         actual = tuple(f.usage & 0xFFFF for f in buttons if f.get_values(packet)[0])
         if actual != wanted:
             raise SystemExit(f"HID sample {i} decoded as {actual}, expected {wanted}")
+    _ = paddles.check_reports(packets[:-1], lambda _: None)
     print(f"report_map uses {len(data)}/{end - start} bytes at {start:#x}")
 
 

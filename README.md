@@ -30,6 +30,7 @@ To run from source on Windows, use `py -m pip install .` and `py -m u2cdo device
 | `recover --check RECORD`                  | Verify recovery files or replay a saved simulation                              |
 | `flash --profile NAME`                    | Write a reviewed controller application over USB (experimental)                 |
 | `flash --recover RECORD`                  | Restore stock after an interrupted USB write (experimental)                     |
+| `paddles`                                 | Check separate L4 and R4 presses and releases over Bluetooth                     |
 | `battery`                                 | Read the connected Bluetooth controller's battery level                         |
 | `battery --watch`                         | Poll for low battery and charging changes until Ctrl+C                          |
 | `doctor`                                  | Check Bluetooth visibility and live input for eight seconds                     |
@@ -119,6 +120,12 @@ python -m u2cdo flash --recover RECORD --confirm-target STOCK_HASH
 For older records or missing backup copies, pass `--current CURRENT.bin --original ORIGINAL.bin` to both commands using the exact pre-write backups.
 
 If verification succeeded but restart was unconfirmed, check normal startup before doing anything else. Do not repeat the flash.
+
+## Paddle input
+
+With a paddle profile connected over Bluetooth, run `paddles` and follow the prompts. Unplug the USB cable and receiver first. The test checks L4, R4, both together and their release. Use `--duration 60` for a longer test.
+
+This checks the HID reports visible to the OS. Check bindings separately in Steam Input or your game. Stock firmware does not send these reports.
 
 ## Battery
 
