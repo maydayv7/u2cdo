@@ -206,7 +206,9 @@ class WindowsMonitor:
                 device = self.hid.device()
                 try:
                     device.open_path(path)
-                    _ = device.set_nonblocking(1)
+                    if device.set_nonblocking(1) != 0:
+                        device.close()
+                        return {"hid": modes, "generic": "unavailable"}
                     self.raw, self.raw_path = device, path
                 except OSError:
                     device.close()

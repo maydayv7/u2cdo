@@ -36,6 +36,7 @@ class Loss:
     at: float
     recovered: float | None = None
     battery: Row | None = None
+    connected_since: float | None = None
 
     def summary(self) -> Row:
         result: Row = {
@@ -65,6 +66,7 @@ class Session:
         self.gaps: list[tuple[float, float]] = []
         self.activity: dict[str, list[float]] = {}
         self.ble_seen = False
+        self.connected_since: float | None = None
         self.battery_samples = 0
         self.battery_at = 0.0
         self.battery: Row | None = None
@@ -91,10 +93,12 @@ class Session:
     def transition(self, source: str, lost: bool, present: bool) -> None:
         if lost and source not in self.pending:
             loss = Loss(source, self.end)
-            if source == "bluetooth" and self.battery is not None:
-                age = self.end - self.battery_at
-                if age <= 2 * MONITOR_INTERVAL and self.scenario not in ("usb", "receiver"):
-                    loss.battery = {**self.battery, "sample_age_s": round(age, 3)}
+            if source == "bluetooth":
+                loss.connected_since = self.connected_since
+                if self.battery is not None and self.scenario not in ("usb", "receiver"):
+                    age = self.end - self.battery_at
+                    if age <= 2 * MONITOR_INTERVAL:
+                        loss.battery = {**self.battery, "sample_age_s": round(age, 3)}
             self.pending[source] = loss
             self.losses.append(loss)
         if present and source in self.pending:
@@ -109,8 +113,12 @@ class Session:
             if key in row:
                 value = row[key]
                 self.transition(source, self.state.get(key) == up and value in down, value == up)
-                if key == "ble" and value != up:
-                    self.battery = None
+                if key == "ble":
+                    if value != up:
+                        self.battery = None
+                        self.connected_since = None
+                    elif self.connected_since is None:
+                        self.connected_since = self.end
                 self.state[key] = value
         self.ble_seen |= self.state.get("ble") == "connected"
         if "xinput_slots" in row or "xinput_error" in row:
@@ -233,7 +241,13 @@ class Session:
             for source in sources
         }
         latest = max((t for t in last.values() if t is not None), default=None)
-        recent = sorted(source for source, t in last.items() if t is not None and t >= at - WINDOW)
+        recent = sorted(
+            source
+            for source, t in last.items()
+            if t is not None
+            and t >= at - WINDOW
+            and (loss.connected_since is None or t >= loss.connected_since)
+        )
         gap = any(start <= at and end >= at - WINDOW for start, end in self.gaps)
         return {
             **loss.summary(),

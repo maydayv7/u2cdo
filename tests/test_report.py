@@ -26,6 +26,28 @@ def finish(run: Session) -> Row:
 
 
 class ReportTests(unittest.TestCase):
+    def test_rapid_reconnect_does_not_reuse_input_from_the_previous_link(self):
+        run = session(ble="connected", xinput_slots=[0])
+        run.add({"seconds": 1, "event": "activity", "source": "xinput"})
+        for at, status in ((1.2, "disconnected"), (1.3, "connected"), (1.5, "disconnected")):
+            run.add(
+                {
+                    "seconds": at,
+                    "event": "state",
+                    "ble": status,
+                    "last_activity_s": {"xinput": 1},
+                }
+            )
+        run.add({"seconds": 1.8, "event": "state", "ble": "connected"})
+        run.add({"seconds": 2, "event": "activity", "source": "xinput"})
+        run.add({"seconds": 2.1, "event": "state", "ble": "disconnected"})
+        summary = run.summary()
+        self.assertEqual(summary["ble_losses_with_recent_input"], 2)
+        first, second, third = cast(list[Row], summary["losses"])
+        self.assertEqual(first["recent_input_sources"], ["xinput"])
+        self.assertEqual(second["recent_input_sources"], [])
+        self.assertEqual(third["recent_input_sources"], ["xinput"])
+
     def test_battery_before_loss_is_bound_to_one_connection(self):
         run = session(ble="connected", xinput_slots=[0])
         run.add(

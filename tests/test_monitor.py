@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from u2cdo import linux, windows
 from u2cdo.cli import main
+from u2cdo.devices import Device
 from u2cdo.monitor import Timeline, diagnosis, doctor
 
 
@@ -54,6 +55,29 @@ class LinuxTests(unittest.TestCase):
 
 
 class WindowsTests(unittest.TestCase):
+    def test_hid_monitor_never_polls_a_blocking_handle(self):
+        close, read = Mock(), Mock()
+        device = Mock(set_nonblocking=Mock(side_effect=[-1, 0]), close=close, read=read)
+        with (
+            patch("u2cdo.windows.hid_module", return_value=Mock(device=Mock(return_value=device))),
+            patch("u2cdo.windows.LinkWatcher", side_effect=ImportError),
+            patch("ctypes.WinDLL", create=True),
+            patch(
+                "u2cdo.windows.windows_devices",
+                return_value=[Device("bluetooth", b"gamepad", gamepad=True)],
+            ),
+        ):
+            source = windows.WindowsMonitor()
+            source.get_state = Mock(return_value=1167)
+            self.assertEqual(source.refresh()["generic"], "unavailable")
+            close.assert_called_once()
+            self.assertIsNone(source.raw)
+            _ = source.sample()
+            read.assert_not_called()
+            self.assertEqual(source.refresh()["generic"], "present")
+            source.close()
+            self.assertEqual(close.call_count, 2)
+
     def test_link_events_survive_between_samples(self):
         watcher = windows.LinkWatcher.__new__(windows.LinkWatcher)
         watcher.connected = set()

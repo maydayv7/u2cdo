@@ -159,7 +159,7 @@ Press F8 when a drop occurs, or Enter in the terminal on Linux. Keep playing thr
 Repeat with vibration disabled in the game and `--scenario no-rumble`. This flag labels the session only.
 Run `report --last 2` to compare the latest two sessions, or `report BASELINE.jsonl NO-RUMBLE.jsonl` on either OS.
 
-Each loss shows the time since the last observed input change. `ble_losses_with_recent_input` counts Bluetooth losses with input in the preceding three seconds and no sampling gap in that window. A deliberate disconnect can still count. Stop recording before turning off the controller.
+Each loss shows the time since the last observed input change. `ble_losses_with_recent_input` counts Bluetooth losses with input on the same connection in the preceding three seconds and no sampling gap in that window. A deliberate disconnect can still count. Stop recording before turning off the controller.
 
 ## Development
 
