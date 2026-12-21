@@ -109,6 +109,8 @@ def flash(
     source_backup: Path | None = None,
     record: Path | None = None,
 ) -> dict[str, object]:
+    if profile not in TARGETS:
+        raise DeviceError("This profile is unavailable for USB flashing.")
     if record is not None and profile != "stock":
         raise DeviceError("Recovery can only restore stock firmware.")
     prepared = recovery.reviewed(

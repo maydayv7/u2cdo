@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import cast, override
 from unittest.mock import patch
 
-from u2cdo import DeviceError, plan, recovery
+from u2cdo import DeviceError, patches, plan, recovery
 from u2cdo import firmware as fw
 from u2cdo.cli import main
 
@@ -20,7 +20,7 @@ STOCK = PAYLOAD + fw.PADDING
 
 def xbox_app(*, rumble: bool, timing: bool) -> bytes:
     app = bytearray(STOCK)
-    for start, end in plan.XBOX_REGIONS:
+    for start, end in patches.XBOX_REGIONS:
         app[start - fw.BASE : end - fw.BASE] = b"X" * (end - start)
     pos = 0x18390 - fw.BASE
     if rumble:

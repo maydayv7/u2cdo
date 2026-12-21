@@ -5,12 +5,12 @@ from pathlib import Path
 
 from hidtools.hid import ReportDescriptor
 
-from u2cdo import firmware, plan
+from u2cdo import firmware, patches
 
 
 def check_report_map(directory: Path) -> None:
     data = (directory / "report_map.bin").read_bytes()
-    start, end = plan.REPORT_MAP
+    start, end = patches.REPORT_MAP
     if not 0 < len(data) <= end - start:
         raise SystemExit("The HID report map exceeds the 1.09 slot")
 
@@ -63,7 +63,7 @@ def check_report_map(directory: Path) -> None:
 
 
 def check_input(directory: Path) -> None:
-    start, end = plan.INPUT_PACKER
+    start, end = patches.INPUT_PACKER
     code = (directory / "input.bin").read_bytes()
     listing = (directory / "input.dis").read_text()
     if not 0 < len(code) <= end - start or f"{start:08x} <send_input>:" not in listing:
@@ -74,19 +74,19 @@ def check_input(directory: Path) -> None:
 
 
 def check_output(directory: Path) -> None:
-    capacity = firmware.BASE + firmware.PAYLOAD_SIZE - plan.OUTPUT
+    capacity = firmware.BASE + firmware.PAYLOAD_SIZE - patches.OUTPUT
     for name in ("ignore_output", "bounded_rumble"):
         code = (directory / f"{name}.bin").read_bytes()
         listing = (directory / f"{name}.dis").read_text()
         if not 0 < len(code) <= capacity:
             raise SystemExit(f"{name} does not fit the {capacity}-byte output slot")
-        if f"{plan.OUTPUT:08x} <{name}>:" not in listing:
-            raise SystemExit(f"{name} must start at {plan.OUTPUT:#x}")
-        if name == "ignore_output" and code != plan.NO_RUMBLE:
+        if f"{patches.OUTPUT:08x} <{name}>:" not in listing:
+            raise SystemExit(f"{name} must start at {patches.OUTPUT:#x}")
+        if name == "ignore_output" and code != patches.NO_RUMBLE:
             raise SystemExit("The input-only callback differs from the CLI profile")
         if name == "bounded_rumble" and "fa68 <motor_set>" not in listing:
             raise SystemExit("The rumble callback must call the stock 1.09 motor setter")
-        print(f"{name} uses {len(code)}/{capacity} bytes at {plan.OUTPUT:#x}")
+        print(f"{name} uses {len(code)}/{capacity} bytes at {patches.OUTPUT:#x}")
 
 
 if __name__ == "__main__":

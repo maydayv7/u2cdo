@@ -85,7 +85,7 @@ def _read(path: Path) -> tuple[bytes, str, str]:
     if (
         info.get("format") != FORMAT
         or not isinstance(profile, str)
-        or profile not in TARGETS
+        or profile not in plan.PLAN_PROFILES
         or not isinstance(cut, str)
     ):
         raise DeviceError("Unsupported recovery record.")
@@ -93,7 +93,9 @@ def _read(path: Path) -> tuple[bytes, str, str]:
 
 
 def _interrupt(prepared: plan.Prepared, cut: str) -> tuple[bytes, simulation.Checkpoint, int]:
-    sim, checkpoint, device = simulation.simulate(prepared.saved, prepared.target, cut)
+    sim, checkpoint, device = simulation.simulate(
+        prepared.saved, prepared.target, cut, stock=prepared.stock
+    )
     if checkpoint is None or not sim.completed or sim.restarted:
         raise DeviceError("Choose an interruption after the first erase and before restart.")
     return bytes(sim.memory), checkpoint, device.requests

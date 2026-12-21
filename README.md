@@ -43,13 +43,15 @@ The CLI stores backups, recovery records and logs under `%LOCALAPPDATA%\u2cdo` o
 
 `plan` and `restore --check` only read backup files. Add `--diff` to see changed addresses and lengths.
 
-| Profile              | Bluetooth input | Rumble | Timing request                |
-| -------------------- | --------------- | ------ | ----------------------------- |
-| `stock`              | Generic HID     | Stock  | Stock                         |
-| `xbox`               | Xbox            | Off    | Stock                         |
-| `xbox-rumble`        | Xbox            | On     | Stock                         |
-| `xbox-timing`        | Xbox            | Off    | 12.5 ms, peripheral latency 0 |
-| `xbox-rumble-timing` | Xbox            | On     | 12.5 ms, peripheral latency 0 |
+| Profile              | Bluetooth input  | Rumble | Timing request                |
+| -------------------- | ---------------- | ------ | ----------------------------- |
+| `stock`              | Generic HID      | Stock  | Stock                         |
+| `xbox`               | Xbox             | Off    | Stock                         |
+| `xbox-rumble`        | Xbox             | On     | Stock                         |
+| `xbox-timing`        | Xbox             | Off    | 12.5 ms, peripheral latency 0 |
+| `xbox-rumble-timing` | Xbox             | On     | 12.5 ms, peripheral latency 0 |
+| `paddles`            | Elite BLE, L4/R4 | Off    | Stock                         |
+| `paddles-rumble`     | Elite BLE, L4/R4 | Capped | Stock                         |
 
 Keep each backup with its own `SHA256SUMS`. Backups contain pairing keys and calibration data.
 By default, `plan` rebuilds from the verified stock 1.09 payload in bank B. Use `--original FILE` to supply an original backup instead.
@@ -61,8 +63,8 @@ The restore check always requires the original backup. If its checksum file is m
 Add `--simulate` to `plan` or `restore --check` to rehearse an update in memory.
 
 ```sh
-python -m u2cdo plan --current CURRENT.bin --profile xbox-rumble --simulate
-python -m u2cdo plan --current CURRENT.bin --profile xbox-rumble --simulate after:write:10
+python -m u2cdo plan --current CURRENT.bin --profile paddles --simulate
+python -m u2cdo plan --current CURRENT.bin --profile paddles-rumble --simulate after:write:10
 python -m u2cdo restore --check ORIGINAL.bin --current CURRENT.bin --simulate
 ```
 
@@ -73,7 +75,7 @@ To test recovery across CLI runs, review the plan and substitute its full `targe
 Use the printed `recovery_record` path for `RECORD`. Supply the same backups for both commands.
 
 ```sh
-python -m u2cdo preflight --current CURRENT.bin --original ORIGINAL.bin --profile xbox --confirm-target HASH --interrupt after:write:10
+python -m u2cdo preflight --current CURRENT.bin --original ORIGINAL.bin --profile paddles --confirm-target HASH --interrupt after:write:10
 python -m u2cdo recover --check RECORD --current CURRENT.bin --original ORIGINAL.bin
 ```
 
@@ -101,7 +103,7 @@ python -m u2cdo flash --profile stock --current CURRENT.bin --original ORIGINAL.
 
 The writer checks all 512 KiB before and after confirmation, writes only the application, and verifies all 512 KiB before requesting a restart. Check normal startup and run `inspect` afterward. An unchanged application stays in update mode without erasing or restarting.
 
-For another profile, use a fresh backup and review `plan --profile NAME` first. Use that profile and its hash for `flash`, with the same `--source-backup` if needed.
+For an Xbox profile supported by `flash`, use a fresh backup and review `plan --profile NAME` first. Use that profile and its hash for `flash`, with the same `--source-backup` if needed.
 
 If a write stops before verification, keep the printed `flash.record` and both backups. In update mode, use the same pre-write files and the **stock** target hash for recovery.
 
@@ -141,6 +143,7 @@ Use `nix develop` for individual tools and `python -m unittest discover -s tests
 On x86-64 Linux, `nix build .#firmware` builds and checks the TC32 code and HID report map for firmware 1.09.
 For local builds, `nix develop -c make -C firmware check` writes binaries, ELF files and disassembly to `build/firmware/`.
 Both commands run the C tests on the host, decode the report map and check the linked bytes without a controller or backup.
+They also compare the build with the components in `u2cdo/_tc32.py`. Run `make -C firmware bundle` in the dev shell to refresh that file after reviewing the new checksums in `firmware/outputs.sha256`.
 
 The experimental input packer reads the physical buttons before onboard remapping.
 It sends L4 and R4 independently in a 19-byte Bluetooth payload. The host adds report ID 1.

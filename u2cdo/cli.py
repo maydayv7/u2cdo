@@ -81,7 +81,12 @@ def parser() -> argparse.ArgumentParser:
         help="compare unit markers with another verified backup",
     )
     preview = sub.add_parser("plan", allow_abbrev=False, help="compare a Bluetooth profile offline")
-    _ = preview.add_argument("--profile", choices=TARGETS, required=True)
+    _ = preview.add_argument(
+        "--profile",
+        choices=plan.PLAN_PROFILES,
+        required=True,
+        help="paddles and paddles-rumble are offline only",
+    )
     _ = preview.add_argument("--original", type=Path, help="stock backup instead of bank B")
     _ = preview.add_argument(
         "--source-backup", type=Path, help="separate Xbox backup for patch data"
@@ -102,7 +107,7 @@ def parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         help="rehearse a reviewed target with verified backups offline",
     )
-    _ = preflight.add_argument("--profile", choices=TARGETS, required=True)
+    _ = preflight.add_argument("--profile", choices=plan.PLAN_PROFILES, required=True)
     _ = preflight.add_argument(
         "--confirm-target",
         required=True,

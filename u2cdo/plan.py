@@ -6,39 +6,22 @@ from pathlib import Path
 
 from . import DeviceError, backup, firmware
 from .firmware import BANK_B, BASE, END, PADDING, PAYLOAD_SIZE, PROFILES, TARGETS
+from .patches import NO_RUMBLE, OUTPUT, PADDLES, TIMING, TIMING_12_5_MS, XBOX_REGIONS, build_paddles
 
-# Only these parts of a known Xbox application belong to its input profile
-INPUT_PACKER = (0xB908, 0xBAD4)
-REPORT_MAP = (0x18274, 0x1838F)
-XBOX_REGIONS = (
-    (0xA214, 0xA216),  # scan response length
-    INPUT_PACKER,
-    (0x17254, 0x17271),  # advertised name
-    (0x172C0, 0x172C2),  # gamepad appearance
-    (0x172DC, 0x172F7),  # GATT name
-    (0x173C0, 0x173C7),  # PnP identifier
-    (0x17488, 0x1748C),  # GATT name length
-    (0x17764, 0x17768),  # output handler pointer
-    (0x177A0, 0x177A4),  # report map length
-    (0x177A8, 0x177AC),  # report map pointer
-    (0x18098, 0x1809A),  # output report reference
-    REPORT_MAP,
-)
-OUTPUT = 0x18390
-NO_RUMBLE = bytes.fromhex("00a07007")
-TIMING = 0xA0DE
-TIMING_12_5_MS = bytes.fromhex("0aa00aa100a2c8a3")
+PLAN_PROFILES = (*TARGETS, *PADDLES)
 
 
 def build(stock: bytes, source: bytes, profile: str) -> bytes:
     """Build just bank A from verified stock and selected Bluetooth components"""
-    if profile not in TARGETS:
+    if profile not in PLAN_PROFILES:
         raise DeviceError("Unsupported target profile.")
-    if firmware.identify(stock) != ():
-        raise DeviceError("Expected a stock 1.09 application with intact padding.")
     available = firmware.identify(source)
     if available is None:
         raise DeviceError("Unknown application cannot provide Bluetooth components.")
+    if profile in PADDLES:
+        return build_paddles(stock, profile)
+    if firmware.identify(stock) != ():
+        raise DeviceError("Expected a stock 1.09 application with intact padding.")
 
     app = bytearray(stock)
     if profile != "stock":
@@ -124,25 +107,27 @@ def prepare(
 
     source = before
     if source_backup is not None:
-        if profile == "stock":
-            raise DeviceError("A stock plan does not use --source-backup.")
+        if profile == "stock" or profile in PADDLES:
+            raise DeviceError(f"The {profile} profile does not use --source-backup.")
         source = checked_snapshot(source_backup, against=data)[BASE:END]
     after = build(stock, source, profile)
     runs = differences(before, after)
     previous = firmware.identify(before)
-    target = firmware.identify(after)
+    experiment = profile in PADDLES
+    target = PADDLES[profile] if experiment else firmware.identify(after)
     if previous is None or target is None:
         raise DeviceError("Unsupported controller application.")
     result: dict[str, object] = {
         "offline": True,
         "profile": profile,
+        "offline_only": experiment,
         "stock_source": "original" if original is not None else "bank_b",
         "original_checked": original is not None,
         "current_app_sha256": sha256(before).hexdigest(),
         "target_app_sha256": sha256(after).hexdigest(),
         "current_patches": list(previous),
         "target_patches": list(target),
-        "pairing_may_change": ("bt_xbox" in previous) != ("bt_xbox" in target),
+        "pairing_may_change": experiment or ("bt_xbox" in previous) != ("bt_xbox" in target),
         "application_start": hex(BASE),
         "application_end_exclusive": hex(END),
         "no_change": not runs,

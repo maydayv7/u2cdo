@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import Literal, final
 
-from . import DeviceError, firmware
+from . import DeviceError, firmware, patches
 from .backup import validate_for_plan
 from .boot_reports import BLOCK, SECTOR, SIZE
 from .boot_sim import VirtualBootloader, replay
@@ -100,16 +100,22 @@ class Simulator:
                 return False
         return True
 
-    def install(self, saved: bytes, target: bytes, cut: str = "complete") -> Checkpoint | None:
+    def install(
+        self, saved: bytes, target: bytes, cut: str = "complete", *, stock: bytes | None = None
+    ) -> Checkpoint | None:
         stop = interruption(cut)
         self.check_protected(saved)
         if self.completed or bytes(self.memory) != saved:
             raise DeviceError("Simulated controller changed after planning.")
         validate_for_plan(saved)
-        if (
-            len(target) != SIZE
-            or target[PAYLOAD_SIZE:] != PADDING
-            or sha256(target).hexdigest() not in TARGETS.values()
+        if len(target) != SIZE or target[PAYLOAD_SIZE:] != PADDING:
+            raise DeviceError("Invalid simulated target application.")
+        # Experiments must match a fresh rebuild from verified stock
+        if sha256(target).hexdigest() not in TARGETS.values() and (
+            stock is None
+            or not any(
+                target == patches.build_paddles(stock, profile) for profile in patches.PADDLES
+            )
         ):
             raise DeviceError("Invalid simulated target application.")
         if saved[BASE:END] == target:
@@ -154,10 +160,10 @@ def _check_replay(before: bytes, target: bytes, sim: Simulator) -> VirtualBootlo
 
 
 def simulate(
-    saved: bytes, target: bytes, cut: str
+    saved: bytes, target: bytes, cut: str, *, stock: bytes | None = None
 ) -> tuple[Simulator, Checkpoint | None, VirtualBootloader]:
     sim = Simulator(saved)
-    checkpoint = sim.install(saved, target, cut)
+    checkpoint = sim.install(saved, target, cut, stock=stock)
     return sim, checkpoint, _check_replay(saved, target, sim)
 
 
@@ -170,7 +176,7 @@ def recover_stock(
 
 
 def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, object]:
-    sim, checkpoint, device = simulate(saved, target, cut)
+    sim, checkpoint, device = simulate(saved, target, cut, stock=stock)
     recovery_requests = 0
     outcome = "verified" if sim.restarted else "unchanged"
     recovery = "unnecessary"
