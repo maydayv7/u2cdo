@@ -183,12 +183,13 @@ def preflight(
     result = {
         **prepared.details,
         "target_confirmed": True,
+        "stock_app_sha256": TARGETS["stock"],
         "hardware_checked": False,
         "erase_bytes": 0 if prepared.details["no_change"] else END - BASE,
     }
     if interrupt is None:
-        result["simulation"] = simulation.rehearse(
-            prepared.saved, prepared.target, prepared.stock, "complete"
+        result["simulation"], result["stock_restore"] = simulation.round_trip(
+            prepared.saved, prepared.target, prepared.stock
         )
     else:
         _, checkpoint, requests = _interrupt(prepared, interrupt)

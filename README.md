@@ -26,7 +26,7 @@ To run from source on Windows, use `py -m pip install .` and `py -m u2cdo device
 | `bootloader --check CURRENT`              | Compare a controller already in USB update mode with its current backup         |
 | `plan --current FILE --profile NAME`      | Preview a Bluetooth profile from a verified backup                              |
 | `restore --check ORIGINAL --current FILE` | Compare the original stock application with the current backup                  |
-| `preflight`                               | Rehearse a reviewed target with the original and current backups                |
+| `preflight`                               | Rehearse an install and return to stock with verified backups                   |
 | `recover --check RECORD`                  | Verify recovery files or replay a saved simulation                              |
 | `flash --profile NAME`                    | Write a reviewed controller application over USB (experimental)                 |
 | `flash --recover RECORD`                  | Restore stock after an interrupted USB write (experimental)                     |
@@ -74,13 +74,21 @@ python -m u2cdo restore --check ORIGINAL.bin --current CURRENT.bin --simulate
 Use `before` or `after`, followed by `erase`, `write`, `verify` or `restart` and a step number starting at 1.
 The second example stops after ten simulated writes and rehearses stock recovery on a fresh copy of the interrupted state.
 
-To test recovery across CLI runs, review the plan and substitute its full `target_app_sha256` for `HASH`.
-Use the printed `recovery_record` path for `RECORD`. Supply the same backups for both commands.
+To rehearse an install and return to stock, substitute the plan's full `target_app_sha256` for `HASH`.
+Check `simulation` for the install and `stock_restore` for the return to stock. Both run in memory.
+
+```sh
+python -m u2cdo preflight --current CURRENT.bin --original ORIGINAL.bin --profile paddles --confirm-target HASH
+```
+
+To test recovery across CLI runs, add `--interrupt` and use the printed `recovery_record` path for `RECORD`. Supply the same backups for both commands.
 
 ```sh
 python -m u2cdo preflight --current CURRENT.bin --original ORIGINAL.bin --profile paddles --confirm-target HASH --interrupt after:write:10
 python -m u2cdo recover --check RECORD --current CURRENT.bin --original ORIGINAL.bin
 ```
+
+Use `--interrupt after:erase:19` to stop with a blank application. Recovery should report zero `recovery_erase_sectors`.
 
 ## USB flashing
 

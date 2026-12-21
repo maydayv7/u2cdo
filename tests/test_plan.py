@@ -280,15 +280,20 @@ class PlanTests(PlanFixture):
                     _ = recovery.preflight(
                         current, original, "stock", fw.TARGETS["stock"], interrupt=cut
                     )
-            for profile in ("stock", "xbox-rumble-timing"):
+            for profile in APPS:
                 result = recovery.preflight(current, original, profile, fw.TARGETS[profile].upper())
-                self.assertEqual(result["erase_bytes"], 77824 if profile == "stock" else 0)
+                changed = profile != "xbox-rumble-timing"
+                self.assertEqual(result["erase_bytes"], 77824 if changed else 0)
                 self.assertTrue(result["target_confirmed"])
                 self.assertFalse(result["hardware_checked"])
+                self.assertEqual(result["stock_app_sha256"], fw.TARGETS["stock"])
                 self.assertEqual(
-                    cast(dict[str, object], result["simulation"])["restart_sent"],
-                    profile == "stock",
+                    cast(dict[str, object], result["simulation"])["restart_sent"], changed
                 )
+                restore = cast(dict[str, object], result["stock_restore"])
+                self.assertEqual(restore["restart_sent"], profile != "stock")
+                self.assertEqual(restore["verified_bytes"], 0 if profile == "stock" else 77824)
+                self.assertTrue(restore["protected_memory_unchanged"])
             usb.assert_not_called()
         self.assertFalse((self.root / "recovery").exists())
 
@@ -317,7 +322,9 @@ class PlanTests(PlanFixture):
                     ),
                     0,
                 )
-            sim = cast(dict[str, dict[str, object]], json.loads(output.getvalue()))["simulation"]
+            interrupted = cast(dict[str, dict[str, object]], json.loads(output.getvalue()))
+            self.assertNotIn("stock_restore", interrupted)
+            sim = interrupted["simulation"]
             record = Path(str(sim["recovery_record"]))
             self.assertEqual(sim["bootloader_requests"], 1703)
             self.assertFalse(sim["restart_sent"])

@@ -107,7 +107,7 @@ def parser() -> argparse.ArgumentParser:
     preflight = sub.add_parser(
         "preflight",
         allow_abbrev=False,
-        help="rehearse a reviewed target with verified backups offline",
+        help="rehearse an install and return to stock offline",
     )
     _ = preflight.add_argument("--profile", choices=plan.PLAN_PROFILES, required=True)
     _ = preflight.add_argument(

@@ -174,6 +174,28 @@ class PaddleTests(PlanFixture):
         self.assertEqual(list(self.root.rglob("*.bin")), [current])
         self.assertEqual(current.read_bytes(), snapshot("stock"))
 
+    def test_preflight_rehearses_return_from_both_paddle_profiles(self):
+        current = self.save(snapshot("stock"))
+        older = bytearray(snapshot("stock"))
+        older[-1] ^= 1
+        original = self.save(bytes(older), "original")
+        with patch("u2cdo.usb.connection") as usb, patch("u2cdo.recovery.data_dir") as data_dir:
+            for profile, digest in EXPECTED.items():
+                with self.subTest(profile=profile):
+                    result = recovery.preflight(current, original, profile, digest)
+                    self.assertTrue(result["offline_only"])
+                    self.assertEqual(result["stock_app_sha256"], fw.TARGETS["stock"])
+                    for phase in ("simulation", "stock_restore"):
+                        report = cast(dict[str, object], result[phase])
+                        self.assertEqual(report["outcome"], "verified")
+                        self.assertEqual(report["blank_checked_bytes"], 77824)
+                        self.assertEqual(report["verified_bytes"], 77824)
+                        self.assertTrue(report["protected_memory_unchanged"])
+            usb.assert_not_called()
+            data_dir.assert_not_called()
+        self.assertEqual(current.read_bytes(), snapshot("stock"))
+        self.assertEqual(original.read_bytes(), bytes(older))
+
     def test_recovery_reconstructs_each_interrupted_profile(self):
         saved = bytearray(snapshot())
         saved[fw.BANK_B] ^= 1

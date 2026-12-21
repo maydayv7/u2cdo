@@ -180,34 +180,46 @@ def recover_stock(
     return _check_replay(interrupted, stock, fresh)
 
 
-def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, object]:
-    sim, checkpoint, device = simulate(saved, target, cut, stock=stock)
-    recovery_requests = 0
-    recovery_sectors = 0
-    outcome = "verified" if sim.restarted else "unchanged"
-    recovery = "unnecessary"
-    if checkpoint is not None:
-        outcome = "interrupted"
-        if sim.restarted:
-            # The restart took effect before the reply was lost
-            recovery = "restart-unconfirmed"
-        elif sim.completed:
-            restored = recover_stock(bytes(sim.memory), saved, stock, checkpoint)
-            recovery_requests = restored.requests
-            recovery_sectors = restored.erased
-            recovery = "stock-verified"
+def _summary(sim: Simulator, device: VirtualBootloader) -> dict[str, object]:
     return {
-        "outcome": outcome,
-        "interruption": cut if checkpoint else None,
+        "outcome": "verified" if sim.restarted else "unchanged",
+        "interruption": None,
         "completed_steps": sim.completed,
         "bootloader_requests": device.requests,
-        "recovery_requests": recovery_requests,
-        "recovery_erase_sectors": recovery_sectors,
+        "recovery_requests": 0,
+        "recovery_erase_sectors": 0,
         "blank_checked_bytes": device.blank_checked,
         "erase_sectors": device.erased,
         "write_blocks": sum(s.phase == "write" for s in STEPS[: sim.completed]),
         "verified_bytes": device.verified,
         "restart_sent": sim.restarted,
         "protected_memory_unchanged": True,
-        "recovery": recovery,
+        "recovery": "unnecessary",
     }
+
+
+def rehearse(saved: bytes, target: bytes, stock: bytes, cut: str) -> dict[str, object]:
+    sim, checkpoint, device = simulate(saved, target, cut, stock=stock)
+    report = _summary(sim, device)
+    if checkpoint is not None:
+        report["outcome"] = "interrupted"
+        report["interruption"] = cut
+        if sim.restarted:
+            # The restart took effect before the reply was lost
+            report["recovery"] = "restart-unconfirmed"
+        elif sim.completed:
+            restored = recover_stock(bytes(sim.memory), saved, stock, checkpoint)
+            report["recovery_requests"] = restored.requests
+            report["recovery_erase_sectors"] = restored.erased
+            report["recovery"] = "stock-verified"
+    return report
+
+
+def round_trip(
+    saved: bytes, target: bytes, stock: bytes
+) -> tuple[dict[str, object], dict[str, object]]:
+    installed, _, update = simulate(saved, target, "complete", stock=stock)
+    restored, _, restore = simulate(bytes(installed.memory), stock, "complete")
+    if bytes(restored.memory) != saved[:BASE] + stock + saved[END:]:
+        raise DeviceError("Simulated stock restore differs from the expected controller memory.")
+    return _summary(installed, update), _summary(restored, restore)
