@@ -1,9 +1,10 @@
 import io
 import json
+import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
 from pathlib import Path
-from typing import cast
+from typing import cast, override
 from unittest.mock import Mock, patch
 
 from tests.test_plan import APPS, STOCK, PlanFixture, snapshot
@@ -18,7 +19,19 @@ EXPECTED = {
 }
 
 
+class PaddleHashTests(unittest.TestCase):
+    def test_release_images_stay_out_of_usb_targets(self):
+        self.assertEqual(patches.PADDLE_HASHES.keys(), patches.PADDLES.keys())
+        self.assertTrue(patches.PADDLES.keys().isdisjoint(fw.TARGETS))
+        self.assertTrue(set(patches.PADDLE_HASHES.values()).isdisjoint(fw.TARGETS.values()))
+
+
 class PaddleTests(PlanFixture):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(patch.dict(patches.PADDLE_HASHES, EXPECTED))
+
     def test_layout_uses_stock_and_only_changes_bluetooth_slots(self):
         for profile, digest in EXPECTED.items():
             with self.subTest(profile=profile):
@@ -77,6 +90,20 @@ class PaddleTests(PlanFixture):
                 "paddles",
                 EXPECTED["paddles-rumble"],
             )
+
+    def test_same_size_component_damage_blocks_planning_and_simulation(self):
+        current = self.save(snapshot())
+        for name in ("INPUT", "REPORT_MAP", "BOUNDED_RUMBLE"):
+            data = cast(bytes, getattr(_tc32, name))
+            damaged = bytes([data[0] ^ 1]) + data[1:]
+            with (
+                self.subTest(component=name),
+                patch.object(_tc32, name, damaged),
+                patch("u2cdo.simulation.simulate") as simulate,
+                self.assertRaisesRegex(DeviceError, "target hash"),
+            ):
+                _ = plan.preview(current, "paddles-rumble", simulate="complete")
+            simulate.assert_not_called()
 
     def test_cli_simulation_never_opens_usb_or_exports_an_image(self):
         current = self.save(snapshot("stock"))

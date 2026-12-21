@@ -33,6 +33,12 @@ PADDLES = {
     "paddles-rumble": ("bt_elite", "independent_paddles", "bounded_rumble"),
 }
 
+# Full 1.09 applications including padding, kept separate from USB targets
+PADDLE_HASHES = {
+    "paddles": "de3e6b386f2247b84e8b9064f9496d0de4e6ec0e280848f706e0a6d9d93cff03",
+    "paddles-rumble": "0a14bb6eb079aba27d40cfaa46268c618a2ce56ed172364e4816f16e410641be",
+}
+
 
 def build_paddles(stock: bytes, profile: str) -> bytes:
     """Assemble a paddle experiment using only stock 1.09 and the local TC32 build"""
@@ -65,4 +71,6 @@ def build_paddles(stock: bytes, profile: str) -> bytes:
         if not data or len(data) > end - start:
             raise DeviceError(f"Invalid paddle component at {start:#x}.")
         app[start - BASE : end - BASE] = data.ljust(end - start, b"\0")
+    if sha256(app).hexdigest() != PADDLE_HASHES.get(profile):
+        raise DeviceError("Rebuilt paddle application does not match the expected target hash.")
     return bytes(app)

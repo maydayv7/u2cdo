@@ -2,12 +2,14 @@ import io
 import unittest
 from contextlib import redirect_stderr
 from functools import cached_property
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import final
 from unittest.mock import Mock, patch
 
-from u2cdo import DeviceError
+from u2cdo import DeviceError, linux
 from u2cdo.cli import main
-from u2cdo.devices import Device, usage_page, usb_target, windows_devices
+from u2cdo.devices import Device, linux_devices, usage_page, usb_target, windows_devices
 from u2cdo.firmware import FLASH_SIZE
 from u2cdo.usb import Reader, controller, exchange
 
@@ -135,6 +137,48 @@ class ProtocolTests(unittest.TestCase):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_paddle_identity_on_windows_is_only_a_bluetooth_candidate(self):
+        row = {
+            "path": b"BTHLE-private",
+            "vendor_id": 0x045E,
+            "product_id": 0x0B22,
+            "usage_page": 1,
+            "usage": 5,
+        }
+        rows = [row, dict(row, manufacturer_string="Microsoft"), dict(row, path=b"USB")]
+        found = windows_devices(Mock(enumerate=Mock(side_effect=[[], rows])))
+        self.assertEqual(
+            found, [Device("bluetooth-xbox-candidate", b"BTHLE-private", gamepad=True)]
+        )
+        with self.assertRaises(DeviceError):
+            _ = usb_target(found)
+
+    def test_linux_paddle_hid_and_gamepad_discovery_agree(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        hid = root / "hidraw0" / "device"
+        event = root / "event0" / "device"
+        hid.mkdir(parents=True)
+        (event / "id").mkdir(parents=True)
+        (event / "capabilities").mkdir()
+        _ = (event / "id/vendor").write_text("045e")
+        _ = (event / "id/product").write_text("0b22")
+        _ = (event / "capabilities/abs").write_text("03")
+        for bus, name, expected in (
+            (5, "8BitDo Ultimate 2C (L4/R4)", True),
+            (5, "Xbox Elite Wireless Controller", False),
+            (3, "8BitDo Ultimate 2C (L4/R4)", False),
+        ):
+            with self.subTest(bus=bus, name=name):
+                _ = (hid / "uevent").write_text(
+                    f"HID_ID={bus:04x}:0000045E:00000B22\nHID_NAME={name}\n"
+                )
+                _ = (event / "id/bustype").write_text(f"{bus:04x}")
+                _ = (event / "name").write_text(name)
+                modes = [d.mode for d in linux_devices(root)]
+                transports = [t for _, _, t, _ in linux.gamepads(root)]
+                self.assertEqual(modes, ["bluetooth-xbox-candidate"] if expected else [])
+                self.assertEqual(transports, ["bluetooth"] if expected else [])
+
     def test_vendor_descriptor(self):
         self.assertEqual(usage_page(bytes.fromhex("067aff0901a1018502")), 0xFF7A)
         self.assertEqual(usage_page(bytes.fromhex("05010906a101067aff")), 1)
